@@ -617,6 +617,22 @@ namespace platf {
 
     virtual int convert(platf::img_t &img) = 0;
 
+    /**
+     * @brief Whether the picture has to change even without a new capture, because a launch splash is shown or has just ended.
+     */
+    virtual bool splash_animating() const {
+      return false;
+    }
+
+    /**
+     * @brief Convert the last captured picture again with the launch splash's current state.
+     */
+    virtual int redraw_splash() {
+      return 0;
+    }
+
+    bool launch_splash = false;  ///< Whether this stream shows the display that applications are launched on.
+
     converted_frame_t converted_frame;  ///< What the last convert() read; each call resets it.
 
     video::sunshine_colorspace_t colorspace;

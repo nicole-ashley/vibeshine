@@ -168,6 +168,9 @@ namespace proc {
     int running_locked();
     friend void refresh(const std::string &file_name);
     catalog::state_view_t catalog_state();
+#ifdef _WIN32
+    void show_launch_splash();
+#endif
     int launch_app_commands(bool stream_lifecycle_lock_held, bool config_read_gate_held = false);
 #if defined(_WIN32) || defined(__linux__)
     void run_steam_big_picture(platf::steam::stream_ui::action action);
@@ -206,6 +209,8 @@ namespace proc {
 
 #ifdef _WIN32
     std::atomic_bool _deferred_launch {false};
+    // Identifies the launch splash of the running application; 0 without one.
+    std::uint64_t _launch_splash {0};
     bool _lossless_should_start_support {false};
     playnite_launcher::lossless::lossless_scaling_app_metadata _lossless_metadata {};
 #endif

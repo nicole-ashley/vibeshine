@@ -44,6 +44,7 @@
   #include "src/platform/windows/ipc/misc_utils.h"
   #include "src/platform/windows/playnite_integration.h"
   #include "src/platform/windows/playnite_plugin_migration.h"
+  #include "src/platform/windows/playnite_sync.h"
   #include "state_storage.h"
 
   // Windows headers
@@ -128,6 +129,29 @@ namespace confighttp {
           input_tree["playnite-icon-path"] = icon;
         }
       }
+    } catch (...) {
+      // Best-effort only
+    }
+  }
+
+  // The background is not editable, so take it from Playnite, or else from the saved application.
+  void enhance_app_with_playnite_background(nlohmann::json &input_tree, const nlohmann::json &saved_apps) {
+    constexpr auto key = "playnite-background-path";
+    try {
+      input_tree.erase(key);
+      const auto id = input_tree.contains("playnite-id") && input_tree["playnite-id"].is_string() ? input_tree["playnite-id"].get<std::string>() : std::string {};
+      if (id.empty()) {
+        return;
+      }
+      auto background = platf::playnite::sync::background_file(id, platf::playnite::get_background_for_playnite_game(id), platf::appdata() / "covers");
+      if (!background && saved_apps.is_array()) {
+        for (const auto &app : saved_apps) {
+          if (app.is_object() && app.contains(key) && app[key].is_string() && app.contains("playnite-id") && app["playnite-id"] == id) {
+            background = app[key].get<std::string>();
+          }
+        }
+      }
+      platf::playnite::sync::policy::apply_background_path(input_tree, background);
     } catch (...) {
       // Best-effort only
     }

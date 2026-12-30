@@ -65,6 +65,9 @@ namespace platf::steam::artwork {
   // Return the stable managed path used for Steam's client-compatible cover.
   std::filesystem::path cache_path(const std::filesystem::path &appdata, std::uint32_t app_id);
 
+  // Where prepare() keeps a copy of the game's wide library background, in its original format.
+  std::filesystem::path hero_cache_path(const std::filesystem::path &appdata, std::uint32_t app_id);
+
   // Convert a local provider image to a caller-owned managed PNG path. This
   // exposes the format-safe cache primitive to other local integrations while
   // keeping Steam-specific source selection and downloads in prepare().

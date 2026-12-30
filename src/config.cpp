@@ -1040,6 +1040,8 @@ namespace config {
     true,  // native pen/touch support
   };
 
+  launch_splash_t launch_splash {};
+
   frame_limiter_t frame_limiter {
     false,  // enable
     "auto",  // provider
@@ -2210,6 +2212,10 @@ namespace config {
     bool_f(vars, "native_pen_touch", input.native_pen_touch);
 
     bool_f(vars, "lid_close_ends_streams", sunshine.lid_close_ends_streams);
+    bool_f(vars, "launch_splash", launch_splash.enabled);
+    string_f(vars, "launch_splash_image", launch_splash.image);
+    bool_f(vars, "launch_splash_image_always", launch_splash.image_always);
+    string_f(vars, "launch_splash_color", launch_splash.color);
     bool_f(vars, "notify_pre_releases", sunshine.notify_pre_releases);
     bool_f(vars, "system_tray", sunshine.system_tray);
 

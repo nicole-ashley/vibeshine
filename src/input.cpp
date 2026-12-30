@@ -27,6 +27,8 @@ extern "C" {
 #include "input_geometry_policy.h"
 #include "input_scroll_policy.h"
 #include "input_validation_policy.h"
+#include "launch_splash.h"
+#include "launch_splash_input.h"
 #include "logging.h"
 #include "mouse_input.h"
 #include "platform/common.h"
@@ -256,6 +258,9 @@ namespace input {
         accumulated_vscroll_delta {},
         accumulated_hscroll_delta {} {
     }
+
+    // Only used by the input queue task.
+    launch_splash::input_filter_t splash_filter;
 
     // Keep track of alt+ctrl+shift key combo
     int shortcutFlags;
@@ -1972,6 +1977,107 @@ namespace input {
   }
 
   /**
+   * @brief Keep input from the host while a launch splash hides what it would do.
+   *
+   * May rewrite a controller packet.
+   * @return Whether the packet may go on to the host.
+   */
+  bool pass_launch_splash(input_t &input, PNV_INPUT_HEADER payload) {
+    using launch_splash::input_filter_t;
+    enum source_e : std::uint64_t {
+      keyboard = std::uint64_t {1} << 40,
+      mouse = std::uint64_t {2} << 40,
+      touch = std::uint64_t {3} << 40,
+      pen = std::uint64_t {4} << 40,
+      touchpad = std::uint64_t {5} << 40,
+    };
+
+    auto &filter = input.splash_filter;
+    const bool held = launch_splash::holds_input();
+    const auto contact = [&](const std::uint64_t id, const std::uint8_t event) -> input_filter_t::verdict_t {
+      switch (event) {
+        case LI_TOUCH_EVENT_DOWN:
+          return filter.press(id, true, held);
+        case LI_TOUCH_EVENT_UP:
+        case LI_TOUCH_EVENT_CANCEL:
+          return filter.press(id, false, held);
+        case LI_TOUCH_EVENT_MOVE:
+          return {!filter.swallowed(id), false};
+        case LI_TOUCH_EVENT_HOVER:
+          return filter.momentary(held);
+        default:
+          return {};
+      }
+    };
+
+    input_filter_t::verdict_t verdict;
+    switch (util::endian::little(payload->magic)) {
+      case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
+      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+        verdict = filter.press(mouse | ((PNV_MOUSE_BUTTON_PACKET) payload)->button, util::endian::little(payload->magic) == MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5, held);
+        break;
+      case KEY_DOWN_EVENT_MAGIC:
+      case KEY_UP_EVENT_MAGIC:
+        {
+          const auto key = static_cast<std::uint8_t>(((PNV_KEYBOARD_PACKET) payload)->keyCode & 0xFF);
+          verdict = filter.press(keyboard | key, util::endian::little(payload->magic) == KEY_DOWN_EVENT_MAGIC, held);
+          // Shift, Ctrl, Alt and Windows are often held for the client's own shortcuts.
+          const bool modifier = (key >= 0x10 && key <= 0x12) || key == 0x5B || key == 0x5C || (key >= 0xA0 && key <= 0xA5);
+          verdict.pressed = verdict.pressed && !modifier;
+          break;
+        }
+      case SCROLL_MAGIC_GEN5:
+      case SS_HSCROLL_MAGIC:
+      case UTF8_TEXT_EVENT_MAGIC:
+        verdict = filter.momentary(held);
+        break;
+      case SS_TOUCH_MAGIC:
+        {
+          const auto *packet = (PSS_TOUCH_PACKET) payload;
+          verdict = contact(touch | util::endian::little(packet->pointerId), packet->eventType);
+          break;
+        }
+      case SS_PEN_MAGIC:
+        verdict = contact(pen, ((PSS_PEN_PACKET) payload)->eventType);
+        break;
+      case SS_CONTROLLER_TOUCH_MAGIC:
+        {
+          const auto *packet = (PSS_CONTROLLER_TOUCH_PACKET) payload;
+          const auto id = touchpad | (static_cast<std::uint64_t>(packet->controllerNumber) << 32) | util::endian::little(packet->pointerId);
+          verdict = contact(id, packet->eventType);
+          // Fingers rest on touchpads, so only a click of the pad counts as a press.
+          verdict.pressed = false;
+          break;
+        }
+      case MULTI_CONTROLLER_MAGIC_GEN5:
+        {
+          auto *packet = (PNV_MULTI_CONTROLLER_PACKET) payload;
+          if (packet->controllerNumber < 0 || packet->controllerNumber >= input.gamepads.size()) {
+            break;
+          }
+          const auto buttons = static_cast<std::uint32_t>(static_cast<std::uint16_t>(packet->buttonFlags)) |
+                               (static_cast<std::uint32_t>(static_cast<std::uint16_t>(packet->buttonFlags2)) << 16);
+          const auto pad = filter.controller(static_cast<std::uint16_t>(packet->controllerNumber), buttons, packet->leftTrigger, packet->rightTrigger, held);
+          packet->buttonFlags = static_cast<short>(pad.buttons & 0xFFFF);
+          packet->buttonFlags2 = static_cast<short>(pad.buttons >> 16);
+          packet->leftTrigger = pad.left_trigger;
+          packet->rightTrigger = pad.right_trigger;
+          if (!pad.sticks) {
+            packet->leftStickX = packet->leftStickY = packet->rightStickX = packet->rightStickY = 0;
+          }
+          verdict.pressed = pad.pressed;
+          break;
+        }
+      default:
+        break;
+    }
+    if (verdict.pressed) {
+      launch_splash::press();
+    }
+    return verdict.forward;
+  }
+
+  /**
    * @brief Called on a thread pool thread to process an input message.
    * @param input The input context pointer.
    */
@@ -2022,65 +2128,67 @@ namespace input {
       }
     }
 
-    // Print the final input packet
-    input::print((void *) payload);
+    if (pass_launch_splash(*input, payload)) {
+      // Print the final input packet
+      input::print((void *) payload);
 
-    // Send the batched input to the OS
-    switch (util::endian::little(payload->magic)) {
-      case MOUSE_MOVE_REL_MAGIC_GEN5:
-        passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload);
-        break;
-      case MOUSE_MOVE_ABS_MAGIC:
-        passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload);
-        break;
-      case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
-      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
-        passthrough(input, (PNV_MOUSE_BUTTON_PACKET) payload);
-        break;
-      case SCROLL_MAGIC_GEN5:
-        passthrough(input, (PNV_SCROLL_PACKET) payload);
-        break;
-      case SS_HSCROLL_MAGIC:
-        passthrough(input, (PSS_HSCROLL_PACKET) payload);
-        break;
-      case KEY_DOWN_EVENT_MAGIC:
-      case KEY_UP_EVENT_MAGIC:
-        passthrough(input, (PNV_KEYBOARD_PACKET) payload);
-        break;
-      case UTF8_TEXT_EVENT_MAGIC:
-        passthrough((PNV_UNICODE_PACKET) payload);
-        break;
-      case MULTI_CONTROLLER_MAGIC_GEN5:
-        passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
-        break;
-      case SS_TOUCH_MAGIC:
-        passthrough(input, (PSS_TOUCH_PACKET) payload);
-        break;
-      case SS_PEN_MAGIC:
-        passthrough(input, (PSS_PEN_PACKET) payload);
-        break;
-      case controller_speaker_pcm::binding_magic:
-        if (config::input.controller) {
-          input->speaker_bindings.bind(entry, [&](std::uint16_t slot) {
-            return slot < input->gamepads.size() && input->gamepads[slot].id < 0;
-          });
-        }
-        break;
-      case SS_CONTROLLER_ARRIVAL_MAGIC:
-        passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload);
-        break;
-      case SS_CONTROLLER_TOUCH_MAGIC:
-        passthrough(input, (PSS_CONTROLLER_TOUCH_PACKET) payload);
-        break;
-      case SS_CONTROLLER_MOTION_MAGIC:
-        passthrough(input, (PSS_CONTROLLER_MOTION_PACKET) payload);
-        break;
-      case SS_CONTROLLER_BATTERY_MAGIC:
-        passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
-        break;
-      case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
-        passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
-        break;
+      // Send the batched input to the OS
+      switch (util::endian::little(payload->magic)) {
+        case MOUSE_MOVE_REL_MAGIC_GEN5:
+          passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload);
+          break;
+        case MOUSE_MOVE_ABS_MAGIC:
+          passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload);
+          break;
+        case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
+        case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+          passthrough(input, (PNV_MOUSE_BUTTON_PACKET) payload);
+          break;
+        case SCROLL_MAGIC_GEN5:
+          passthrough(input, (PNV_SCROLL_PACKET) payload);
+          break;
+        case SS_HSCROLL_MAGIC:
+          passthrough(input, (PSS_HSCROLL_PACKET) payload);
+          break;
+        case KEY_DOWN_EVENT_MAGIC:
+        case KEY_UP_EVENT_MAGIC:
+          passthrough(input, (PNV_KEYBOARD_PACKET) payload);
+          break;
+        case UTF8_TEXT_EVENT_MAGIC:
+          passthrough((PNV_UNICODE_PACKET) payload);
+          break;
+        case MULTI_CONTROLLER_MAGIC_GEN5:
+          passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
+          break;
+        case SS_TOUCH_MAGIC:
+          passthrough(input, (PSS_TOUCH_PACKET) payload);
+          break;
+        case SS_PEN_MAGIC:
+          passthrough(input, (PSS_PEN_PACKET) payload);
+          break;
+        case controller_speaker_pcm::binding_magic:
+          if (config::input.controller) {
+            input->speaker_bindings.bind(entry, [&](std::uint16_t slot) {
+              return slot < input->gamepads.size() && input->gamepads[slot].id < 0;
+            });
+          }
+          break;
+        case SS_CONTROLLER_ARRIVAL_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload);
+          break;
+        case SS_CONTROLLER_TOUCH_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_TOUCH_PACKET) payload);
+          break;
+        case SS_CONTROLLER_MOTION_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_MOTION_PACKET) payload);
+          break;
+        case SS_CONTROLLER_BATTERY_MAGIC:
+          passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
+          break;
+        case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
+          passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
+          break;
+      }
     }
 
     bool schedule_next = false;

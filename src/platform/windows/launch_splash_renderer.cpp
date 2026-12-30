@@ -1,0 +1,368 @@
+/**
+ * @file src/platform/windows/launch_splash_renderer.cpp
+ * @brief Draws the launch splash over a captured picture before it is encoded.
+ */
+#include "launch_splash_renderer.h"
+
+#include "image_convert.h"
+#include "src/logging.h"
+#include "utf_utils.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <d2d1.h>
+#include <deque>
+#include <dwrite.h>
+#include <mutex>
+#include <vector>
+#include <wincodec.h>
+
+namespace platf::launch_splash_renderer {
+  namespace {
+    using ::launch_splash::art::canvas_t;
+    using ::launch_splash::art::image_t;
+
+    constexpr UINT maximum_artwork_side = 3840;
+    constexpr double message_size = 0.026;
+    constexpr double hint_size = 0.021;
+    constexpr std::size_t kept_canvases = 4;
+
+    // Matches launch_splash_cbuffer in launch_splash_ps.hlsl.
+    struct constants_t {
+      std::array<float, 4> text_color;
+      std::array<float, 2> size;
+      std::array<float, 2> spinner_center;
+      float spinner_radius;
+      float spinner_turn;
+      float spinner_opacity;
+      float opacity;
+      float message_top;
+      float message_bottom;
+      float white;
+      float brightness;
+    };
+
+    static_assert(sizeof(constants_t) % 16 == 0);
+
+    winrt::com_ptr<IWICImagingFactory> make_imaging_factory() {
+      winrt::com_ptr<IWICImagingFactory> factory;
+      if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), factory.put_void()))) {
+        BOOST_LOG(warning) << "Launch splash: Windows Imaging is unavailable";
+      }
+      return factory;
+    }
+
+    image_t load_artwork(const std::string &path) {
+      if (path.empty()) {
+        return {};
+      }
+      auto image = img::load_image(utf_utils::from_utf8(path), maximum_artwork_side);
+      if (image.empty()) {
+        BOOST_LOG(warning) << "Launch splash: could not read the artwork \"" << path << '"';
+      }
+      return image;
+    }
+
+    struct line_t {
+      std::string text;
+      double center_y;  // Pixels.
+      double size;  // Pixels.
+      bool bold;
+      float opacity;
+    };
+
+    /**
+     * @brief Text coverage, one byte per pixel. Lines are centred, shrunk when long and finally cut short.
+     */
+    std::vector<std::uint8_t> draw_text(IWICImagingFactory *imaging, const int width, const int height, const std::vector<line_t> &lines) {
+      std::vector<std::uint8_t> coverage(static_cast<std::size_t>(width) * height);
+      winrt::com_ptr<ID2D1Factory> direct2d;
+      winrt::com_ptr<IDWriteFactory> directwrite;
+      winrt::com_ptr<IWICBitmap> bitmap;
+      winrt::com_ptr<ID2D1RenderTarget> target;
+      winrt::com_ptr<ID2D1SolidColorBrush> brush;
+      const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+      if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, direct2d.put_void())) ||
+          FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown **>(directwrite.put_void()))) ||
+          FAILED(imaging->CreateBitmap(width, height, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnDemand, bitmap.put())) ||
+          FAILED(direct2d->CreateWicBitmapRenderTarget(bitmap.get(), properties, target.put())) ||
+          FAILED(target->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White), brush.put()))) {
+        BOOST_LOG(warning) << "Launch splash: could not set up text drawing";
+        return coverage;
+      }
+
+      target->BeginDraw();
+      target->Clear(D2D1::ColorF(0, 0, 0, 0));
+      target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+      const auto maximum_width = static_cast<float>(width * 0.8);
+      for (const auto &line : lines) {
+        const auto text = utf_utils::from_utf8(line.text);
+        winrt::com_ptr<IDWriteTextFormat> format;
+        winrt::com_ptr<IDWriteTextLayout> layout;
+        winrt::com_ptr<IDWriteInlineObject> ellipsis;
+        // Windows picks other fonts by itself for alphabets that Segoe UI lacks.
+        if (FAILED(directwrite->CreateTextFormat(L"Segoe UI", nullptr, line.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(line.size), L"", format.put())) ||
+            FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) ||
+            FAILED(format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)) ||
+            FAILED(format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)) ||
+            FAILED(directwrite->CreateEllipsisTrimmingSign(format.get(), ellipsis.put()))) {
+          continue;
+        }
+        constexpr DWRITE_TRIMMING trimming {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        const auto box = static_cast<float>(line.size * 2);
+        if (FAILED(format->SetTrimming(&trimming, ellipsis.get())) ||
+            FAILED(directwrite->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.get(), maximum_width, box, layout.put()))) {
+          continue;
+        }
+        winrt::com_ptr<IDWriteTextLayout> natural;
+        DWRITE_TEXT_METRICS metrics {};
+        // Trimmed text reports its trimmed width, so measure in an unlimited box.
+        if (SUCCEEDED(directwrite->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), format.get(), 1.0e6f, box, natural.put())) &&
+            SUCCEEDED(natural->GetMetrics(&metrics)) && metrics.width > maximum_width) {
+          const auto size = static_cast<float>(line.size * std::max(0.6, static_cast<double>(maximum_width / metrics.width)));
+          layout->SetFontSize(size, {0, static_cast<UINT32>(text.size())});
+        }
+        brush->SetOpacity(line.opacity);
+        target->DrawTextLayout({static_cast<float>(width * 0.1), static_cast<float>(line.center_y) - box / 2}, layout.get(), brush.get());
+      }
+      std::vector<std::uint8_t> pixels(coverage.size() * 4);
+      if (FAILED(target->EndDraw()) || FAILED(bitmap->CopyPixels(nullptr, static_cast<UINT>(width) * 4, static_cast<UINT>(pixels.size()), pixels.data()))) {
+        BOOST_LOG(warning) << "Launch splash: could not draw text";
+        return coverage;
+      }
+      for (std::size_t i = 0; i < coverage.size(); ++i) {
+        coverage[i] = pixels[i * 4 + 3];
+      }
+      return coverage;
+    }
+
+    std::uint8_t text_value(const canvas_t &canvas) {
+      return canvas.dark_text ? 28 : 255;
+    }
+
+    std::shared_ptr<const canvas_t> make_canvas(const ::launch_splash::scene_t &scene, const int width, const int height) {
+      const img::CoInitGuard com;
+      const auto imaging = make_imaging_factory();
+      auto source = scene.source;
+      auto artwork = load_artwork(source.image_path);
+      for (auto next = source.fallbacks.begin(); artwork.empty() && next != source.fallbacks.end(); ++next) {
+        artwork = load_artwork(*next);
+        source.chosen_by_user = false;
+      }
+      auto canvas = std::make_shared<canvas_t>(compose(source, artwork, width, height));
+      if (canvas->name_y && imaging) {
+        const double size = height * canvas->name_height;
+        const int strip = std::min(height, static_cast<int>(std::ceil(size * 2)));
+        const int top = std::clamp(static_cast<int>(height * *canvas->name_y) - strip / 2, 0, height - strip);
+        const auto coverage = draw_text(imaging.get(), width, strip, {{scene.game, height * *canvas->name_y - top, size * 0.72, true, 1.0f}});
+        const int value = text_value(*canvas);
+        auto *out = &canvas->picture.bgra[static_cast<std::size_t>(top) * width * 4];
+        for (const int alpha : coverage) {
+          for (int c = 0; c < 3; ++c) {
+            out[c] = static_cast<std::uint8_t>((out[c] * (255 - alpha) + value * alpha + 127) / 255);
+          }
+          out += 4;
+        }
+      }
+      return canvas;
+    }
+
+    /**
+     * @brief Finished pictures are shared: clients and rebuilt encoders often need the same one.
+     */
+    std::shared_ptr<const canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, const int width, const int height) {
+      struct entry_t {
+        std::uint64_t launch;
+        int width;
+        int height;
+        std::shared_ptr<const canvas_t> canvas;
+      };
+
+      static std::mutex mutex;
+      static std::deque<entry_t> entries;
+      std::lock_guard lock(mutex);
+      std::erase_if(entries, [&](const auto &entry) {
+        return entry.launch != frame.launch;
+      });
+      for (const auto &entry : entries) {
+        if (entry.width == width && entry.height == height) {
+          return entry.canvas;
+        }
+      }
+      entries.push_back({frame.launch, width, height, make_canvas(*frame.scene, width, height)});
+      if (entries.size() > kept_canvases) {
+        entries.pop_front();
+      }
+      return entries.back().canvas;
+    }
+
+    winrt::com_ptr<ID3D11ShaderResourceView> upload(ID3D11Device *device, const void *data, const UINT width, const UINT height, const UINT pitch, const DXGI_FORMAT format) {
+      D3D11_TEXTURE2D_DESC desc {};
+      desc.Width = width;
+      desc.Height = height;
+      desc.MipLevels = 1;
+      desc.ArraySize = 1;
+      desc.Format = format;
+      desc.SampleDesc.Count = 1;
+      desc.Usage = D3D11_USAGE_IMMUTABLE;
+      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      const D3D11_SUBRESOURCE_DATA contents {data, pitch, 0};
+      winrt::com_ptr<ID3D11Texture2D> texture;
+      winrt::com_ptr<ID3D11ShaderResourceView> view;
+      if (SUCCEEDED(device->CreateTexture2D(&desc, &contents, texture.put()))) {
+        device->CreateShaderResourceView(texture.get(), nullptr, view.put());
+      }
+      return view;
+    }
+  }  // namespace
+
+  bool renderer_t::remember(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *captured) {
+    winrt::com_ptr<ID3D11Resource> resource;
+    captured->GetResource(resource.put());
+    const auto texture = resource.try_as<ID3D11Texture2D>();
+    if (!texture) {
+      return false;
+    }
+    D3D11_TEXTURE2D_DESC desc {};
+    texture->GetDesc(&desc);
+    const surface_t surface {desc.Width, desc.Height, desc.Format};
+    if (!captured_view_ || surface != captured_surface_) {
+      captured_ = nullptr;
+      captured_view_ = nullptr;
+      captured_surface_ = surface;
+      desc.MipLevels = 1;
+      desc.ArraySize = 1;
+      desc.Usage = D3D11_USAGE_DEFAULT;
+      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+      desc.CPUAccessFlags = 0;
+      desc.MiscFlags = 0;
+      if (FAILED(device->CreateTexture2D(&desc, nullptr, captured_.put())) ||
+          FAILED(device->CreateShaderResourceView(captured_.get(), nullptr, captured_view_.put()))) {
+        return false;
+      }
+    }
+    context->CopySubresourceRegion(captured_.get(), 0, 0, 0, 0, texture.get(), 0, nullptr);
+    return true;
+  }
+
+  bool renderer_t::prepare_message(ID3D11Device *device, const ::launch_splash::frame_t &frame) {
+    const auto key = frame.message + '\n' + frame.hint;
+    if (message_view_ && message_ == key) {
+      return true;
+    }
+    const auto width = static_cast<int>(output_surface_.width);
+    const auto height = static_cast<int>(output_surface_.height);
+    // Room for the message and the hint below it.
+    const int top = std::clamp(static_cast<int>(height * (canvas_->message_y - 0.045)), 0, height - 1);
+    const int bottom = std::clamp(static_cast<int>(height * (canvas_->message_y + 0.08)), top + 1, height);
+    const double center = height * canvas_->message_y - top;
+    // The message stays in place when a hint appears.
+    std::vector<line_t> lines {{frame.message, center, height * message_size, false, 0.88f}};
+    if (!frame.hint.empty()) {
+      lines.push_back({frame.hint, center + height * 0.045, height * hint_size, false, 0.67f});
+    }
+    const img::CoInitGuard com;
+    const auto imaging = make_imaging_factory();
+    const auto coverage = imaging ? draw_text(imaging.get(), width, bottom - top, lines) : std::vector<std::uint8_t>(static_cast<std::size_t>(width) * (bottom - top));
+    message_view_ = upload(device, coverage.data(), width, bottom - top, width, DXGI_FORMAT_R8_UNORM);
+    message_ = key;
+    message_top_ = static_cast<double>(top) / height;
+    message_bottom_ = static_cast<double>(bottom) / height;
+    return static_cast<bool>(message_view_);
+  }
+
+  bool renderer_t::prepare(ID3D11Device *device, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, const surface_t &surface) {
+    if (!constants_) {
+      D3D11_BUFFER_DESC desc {};
+      desc.ByteWidth = sizeof(constants_t);
+      desc.Usage = D3D11_USAGE_DEFAULT;
+      desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+      if (FAILED(device->CreateVertexShader(vertex_shader->GetBufferPointer(), vertex_shader->GetBufferSize(), nullptr, vertex_shader_.put())) ||
+          FAILED(device->CreatePixelShader(pixel_shader->GetBufferPointer(), pixel_shader->GetBufferSize(), nullptr, pixel_shader_.put())) ||
+          FAILED(device->CreateBuffer(&desc, nullptr, constants_.put()))) {
+        return false;
+      }
+    }
+    if (!output_view_ || output_surface_ != surface) {
+      if (output_surface_.width != surface.width || output_surface_.height != surface.height) {
+        picture_view_ = nullptr;
+        message_view_ = nullptr;
+      }
+      output_ = nullptr;
+      output_target_ = nullptr;
+      output_view_ = nullptr;
+      output_surface_ = surface;
+      D3D11_TEXTURE2D_DESC desc {};
+      desc.Width = surface.width;
+      desc.Height = surface.height;
+      desc.MipLevels = 1;
+      desc.ArraySize = 1;
+      desc.Format = surface.format;
+      desc.SampleDesc.Count = 1;
+      desc.Usage = D3D11_USAGE_DEFAULT;
+      desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+      if (FAILED(device->CreateTexture2D(&desc, nullptr, output_.put())) ||
+          FAILED(device->CreateRenderTargetView(output_.get(), nullptr, output_target_.put())) ||
+          FAILED(device->CreateShaderResourceView(output_.get(), nullptr, output_view_.put()))) {
+        return false;
+      }
+    }
+    if (!picture_view_ || launch_ != frame.launch) {
+      launch_ = frame.launch;
+      message_view_ = nullptr;
+      canvas_ = shared_canvas(frame, static_cast<int>(surface.width), static_cast<int>(surface.height));
+      picture_view_ = upload(device, canvas_->picture.bgra.data(), surface.width, surface.height, surface.width * 4, DXGI_FORMAT_B8G8R8A8_UNORM);
+      if (!picture_view_) {
+        return false;
+      }
+    }
+    return prepare_message(device, frame);
+  }
+
+  ID3D11ShaderResourceView *renderer_t::draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, ID3D11ShaderResourceView *captured, const surface_t &surface, const float white) {
+    if (failed_ || !vertex_shader || !pixel_shader) {
+      return nullptr;
+    }
+    if (surface.width == 0 || surface.height == 0 || !prepare(device, vertex_shader, pixel_shader, frame, surface)) {
+      failed_ = true;
+      BOOST_LOG(warning) << "Launch splash: cannot draw on " << surface.width << 'x' << surface.height << " in format " << static_cast<int>(surface.format);
+      return nullptr;
+    }
+
+    const auto width = static_cast<float>(surface.width);
+    const auto height = static_cast<float>(surface.height);
+    const float text = static_cast<float>(text_value(*canvas_)) / 255.0f;
+    const constants_t constants {
+      .text_color = {text, text, text, 1.0f},
+      .size = {width, height},
+      .spinner_center = {width / 2, height * static_cast<float>(canvas_->spinner_y)},
+      .spinner_radius = height * static_cast<float>(canvas_->spinner_radius),
+      .spinner_turn = frame.spinner_turn,
+      .spinner_opacity = frame.spinner_opacity,
+      .opacity = frame.opacity,
+      .message_top = static_cast<float>(message_top_),
+      .message_bottom = static_cast<float>(message_bottom_),
+      .white = surface.format == DXGI_FORMAT_R16G16B16A16_FLOAT ? white : 0.0f,
+      .brightness = frame.brightness,
+    };
+    context->UpdateSubresource(constants_.get(), 0, nullptr, &constants, 0, 0);
+
+    // An unbound texture reads as black.
+    std::array<ID3D11ShaderResourceView *, 3> resources {captured, picture_view_.get(), message_view_.get()};
+    ID3D11RenderTargetView *target = output_target_.get();
+    ID3D11Buffer *buffer = constants_.get();
+    const D3D11_VIEWPORT viewport {0, 0, width, height, 0, 1};
+    context->OMSetRenderTargets(1, &target, nullptr);
+    context->RSSetViewports(1, &viewport);
+    context->VSSetShader(vertex_shader_.get(), nullptr, 0);
+    context->PSSetShader(pixel_shader_.get(), nullptr, 0);
+    context->PSSetConstantBuffers(2, 1, &buffer);
+    context->PSSetShaderResources(0, static_cast<UINT>(resources.size()), resources.data());
+    context->Draw(3, 0);
+    resources = {};
+    context->PSSetShaderResources(0, static_cast<UINT>(resources.size()), resources.data());
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    return output_view_.get();
+  }
+}  // namespace platf::launch_splash_renderer

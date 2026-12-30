@@ -44,6 +44,7 @@ extern "C" {
 #include "globals.h"
 #include "input.h"
 #include "input_geometry_policy.h"
+#include "launch_splash.h"
 #include "logging.h"
 #include "nvenc/nvenc_base.h"
 #include "platform/common.h"
@@ -1327,6 +1328,14 @@ namespace video {
       return device ? device->converted_frame : platf::converted_frame_t {};
     }
 
+    bool splash_animating() const override {
+      return device && device->splash_animating();
+    }
+
+    int redraw_splash() override {
+      return device->redraw_splash();
+    }
+
     void request_idr_frame() override {
       if (device && device->frame) {
         auto &frame = device->frame;
@@ -1430,6 +1439,14 @@ namespace video {
       return device ? device->converted_frame : platf::converted_frame_t {};
     }
 
+    bool splash_animating() const override {
+      return device && device->splash_animating();
+    }
+
+    int redraw_splash() override {
+      return device->redraw_splash();
+    }
+
     void request_idr_frame() override {
       force_idr = true;
     }
@@ -1519,6 +1536,16 @@ namespace video {
 
     platf::converted_frame_t converted_frame() const override {
       return device ? device->converted_frame : platf::converted_frame_t {};
+    }
+
+    bool splash_animating() const override {
+      return device && device->splash_animating();
+    }
+
+    int redraw_splash() override {
+      const auto result = device->redraw_splash();
+      fresh_conversion_pending = fresh_conversion_pending || result == 0;
+      return result;
     }
 
     void request_idr_frame() override {
@@ -6792,6 +6819,8 @@ namespace video {
           // Prime a lookahead encoder immediately; waiting for minimum FPS between
           // bootstrap placeholders needlessly delays the first packet.
           image_wait_budget = decltype(max_frametime)::zero();
+        } else if (session->splash_animating()) {
+          image_wait_budget = std::min<decltype(image_wait_budget)>(image_wait_budget, launch_splash::frame_interval);
         }
 
         const auto image_wait_started = std::chrono::steady_clock::now();
@@ -6913,6 +6942,11 @@ namespace video {
         } else {
           ++loop_stats.pop_timeouts;
           placeholder_input = bootstrap_state.current_input_placeholder;
+          if (session->splash_animating() && session->redraw_splash()) {
+            BOOST_LOG(error) << "Could not redraw the launch splash"sv;
+            native_amf_runtime_failed = native_amf_session;
+            break;
+          }
         }
       }
 
@@ -7130,6 +7164,7 @@ namespace video {
 #if defined(__linux__) && defined(SUNSHINE_ENABLE_NV_TRUEHDR)
       if (config.rtx_hdr_active) result->rtx_hdr_output = disp.input_output_name;
 #endif
+      result->launch_splash = config.capture_source == capture_source_e::active_output && !config.input_only;
 
       // Resolve the stream's HDR metadata once, here, so every consumer (control-channel
       // HDR mode message, mastering-display SEI) reports the same values. Never query the
@@ -7488,6 +7523,12 @@ namespace video {
             }
           } else {
             placeholder_input = pos->bootstrap.current_input_placeholder;
+            if (pos->session->splash_animating() && pos->session->redraw_splash()) {
+              BOOST_LOG(error) << "Could not redraw the launch splash"sv;
+              ctx->shutdown_event->raise(true);
+
+              continue;
+            }
           }
 
           if (placeholder_input && !pos->bootstrap.should_encode_placeholder()) {

@@ -250,6 +250,13 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/fullscreen_detector.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/game_activity.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/game_activity.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/half_float.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_policy.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_policy.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_renderer.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_renderer.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/input.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"
@@ -346,6 +353,9 @@ list(PREPEND PLATFORM_LIBRARIES
         d3d11
         bcrypt
         D3DCompiler
+        d2d1
+        dwrite
+        windowscodecs
         dwmapi
         dxgi
         iphlpapi

@@ -281,3 +281,40 @@ test('classic inherited display selection stays inherited on save', async ({ pag
   expect(saves[0]).not.toHaveProperty('virtual-display-mode');
   expect(saves[0]).not.toHaveProperty('display-output');
 });
+
+for (const ui of ['classic', 'v2'] as const) {
+  test(`${ui} launch splash choices survive save and reopen`, async ({ page }) => {
+    const { saves } = await setup(
+      page,
+      {
+        'launch-splash': 'plain',
+        'virtual-screen': true,
+        'virtual-display-mode': 'per_client',
+      },
+      { launch_splash_color: '#204060' },
+    );
+    await open(page, ui);
+    // Starts from the host's color, without storing it until it is changed.
+    const color =
+      ui === 'v2' ? page.locator('#app-launch-splash-color') : page.getByLabel('Background color');
+    await expect(color).toHaveValue('#204060');
+    await page
+      .getByText('Show the application as soon as any window opens', { exact: true })
+      .first()
+      .scrollIntoViewIfNeeded();
+    if (process.env.SPLASH_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.SPLASH_SCREENSHOTS}/${ui}.png` });
+    }
+    await color.fill('#aabbcc');
+    await page.getByLabel('Show the application as soon as any window opens').check({ force: true });
+    await save(page, ui);
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toMatchObject({
+      'launch-splash': 'plain',
+      'launch-splash-color': '#aabbcc',
+      'launch-splash-any-window': true,
+    });
+    await open(page, ui);
+    await expect(color).toHaveValue('#aabbcc');
+  });
+}

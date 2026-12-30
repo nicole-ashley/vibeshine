@@ -1733,6 +1733,17 @@ namespace platf::playnite {
     return false;
   }
 
+  std::optional<std::string> get_background_for_playnite_game(const std::string &playnite_id) {
+    auto inst = g_instance.load(std::memory_order_acquire);
+    if (!inst) {
+      return std::nullopt;
+    }
+    std::vector<platf::playnite::Game> games;
+    inst->snapshot_games(games);
+    const auto game = std::ranges::find(games, playnite_id, &platf::playnite::Game::id);
+    return game == games.end() ? std::nullopt : game->background_path;
+  }
+
   bool get_icon_png_for_playnite_game(const std::string &playnite_id, std::string &out_path) {
     auto inst = g_instance.load(std::memory_order_acquire);
     if (!inst) {

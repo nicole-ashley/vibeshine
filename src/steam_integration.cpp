@@ -308,6 +308,7 @@ namespace {
   struct artwork_t {
     fs::path portrait;
     fs::path header;
+    fs::path hero;
     fs::path icon;
     std::string format;
   };
@@ -370,6 +371,16 @@ namespace {
     }
     if (out.header.empty()) {
       out.header = first_existing(grid_dirs, app_id, {"_hero.png", "_hero.jpg"});
+    }
+    out.hero = first_existing(grid_dirs, app_id, {"_hero.png", "_hero.jpg"});
+    if (out.hero.empty()) {
+      out.hero = first_existing(cache_dirs, app_id, {"_library_hero.jpg", "_library_hero.png", "_library_hero.webp"});
+    }
+    if (out.hero.empty()) {
+      out.hero = first_nested_existing(cache_dirs, app_id, {"library_hero.jpg", "library_hero.png", "library_hero.webp"});
+    }
+    if (out.hero.empty()) {
+      out.hero = first_hashed_nested_existing(cache_dirs, app_id, {"library_hero.jpg", "library_hero.png", "library_hero.webp"});
     }
     out.icon = first_existing(cache_dirs, app_id, {"_icon.jpg", "_icon.png", "_icon.webp"});
     if (out.icon.empty()) {
@@ -1241,6 +1252,7 @@ namespace platf::steam {
         game.artwork_format = art.format;
         game.icon_path = art.icon;
         game.header_path = art.header;
+        game.hero_path = art.hero;
         auto [existing, inserted] = found.emplace(game.app_id, game);
         if (!inserted) {
           // A duplicate manifest can be reached through multiple roots. Keep
@@ -1262,6 +1274,9 @@ namespace platf::steam {
           }
           if (candidate.header_path.empty()) {
             candidate.header_path = other.header_path;
+          }
+          if (candidate.hero_path.empty()) {
+            candidate.hero_path = other.hero_path;
           }
           if (candidate.icon_path.empty()) {
             candidate.icon_path = other.icon_path;
@@ -1374,6 +1389,7 @@ namespace platf::steam {
         game.artwork_format = art.format;
         game.icon_path = art.icon;
         game.header_path = art.header;
+        game.hero_path = art.hero;
       }
       result.push_back(std::move(game));
     }

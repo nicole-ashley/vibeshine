@@ -1061,6 +1061,24 @@ export const settingsCategories: SettingsCategory[] = [
         ],
       },
       {
+        id: 'launch_splash',
+        platform: 'windows',
+        fields: [
+          boolean('launch_splash'),
+          text('launch_splash_image', {
+            monospace: true,
+            visibleWhen: { key: 'launch_splash', equals: true },
+          }),
+          boolean('launch_splash_image_always', {
+            visibleWhen: { key: 'launch_splash', equals: true },
+          }),
+          text('launch_splash_color', {
+            monospace: true,
+            visibleWhen: { key: 'launch_splash', equals: true },
+          }),
+        ],
+      },
+      {
         id: 'everyday_automation',
         collapsed: true,
         fields: [{ key: 'global_prep_cmd', kind: 'command-preparations', stacked: true }],
@@ -1223,6 +1241,10 @@ export const settingsDefaults: Record<string, unknown> = {
   audio_sink_capture_only: false,
   virtual_sink: '',
   encoder: '',
+  launch_splash: true,
+  launch_splash_image: '',
+  launch_splash_image_always: false,
+  launch_splash_color: '#181a1f',
   nvenc_preset: 1,
   qsv_preset: 'medium',
   amd_quality: 'speed',

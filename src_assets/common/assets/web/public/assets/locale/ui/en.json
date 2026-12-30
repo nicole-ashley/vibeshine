@@ -1956,6 +1956,10 @@
         "input_repeat": {
           "title": "Keyboard repeat"
         },
+        "launch_splash": {
+          "title": "Launch splash",
+          "description": "What streams show while an application starts."
+        },
         "network_access": {
           "title": "Access and connectivity"
         },

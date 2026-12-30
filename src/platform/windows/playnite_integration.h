@@ -7,6 +7,7 @@
 // standard includes
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -143,6 +144,12 @@ namespace platf::playnite {
    * @return `true` if an icon PNG path was obtained, `false` otherwise.
    */
   bool get_icon_png_for_playnite_game(const std::string &playnite_id, std::string &out_path);
+
+  /**
+   * @brief The background picture that Playnite last reported for a game.
+   * @return Nothing when the game is unknown or the plugin does not report backgrounds.
+   */
+  std::optional<std::string> get_background_for_playnite_game(const std::string &playnite_id);
 
   /**
    * @brief Look up a game's install directory cached from a prior "gameStarted" status message.

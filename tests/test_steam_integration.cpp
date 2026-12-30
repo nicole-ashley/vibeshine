@@ -397,6 +397,8 @@ TEST(SteamDiscovery, FindsModernCentralPortraitForExternalLibrary) {
   std::ofstream(base / "appcache/librarycache/42_library_600x900_2x.jpg") << "2x";
   std::ofstream(base / "appcache/librarycache/42/header.jpg") << "jpg";
   std::ofstream(base / "userdata/123/config/grid/42p.png") << "png";
+  std::ofstream(base / "appcache/librarycache/42/library_hero.jpg") << "hero";
+  std::ofstream(base / "userdata/123/config/grid/42_hero.png") << "custom hero";
 
   const auto games = discover({base});
   ASSERT_EQ(games.size(), 1U);
@@ -404,6 +406,7 @@ TEST(SteamDiscovery, FindsModernCentralPortraitForExternalLibrary) {
   EXPECT_EQ(games[0].artwork_path, games[0].portrait_path);
   EXPECT_EQ(games[0].artwork_format, "jpg");
   EXPECT_EQ(games[0].header_path.filename(), "header.jpg");
+  EXPECT_EQ(games[0].hero_path.filename(), "42_hero.png");
   fs::remove_all(base, ec);
 }
 
@@ -420,6 +423,7 @@ TEST(SteamDiscovery, FindsContentHashedLibraryCapsule) {
   }
   std::ofstream(base / "appcache/librarycache/84/capsule-hash/library_capsule.jpg") << "capsule";
   std::ofstream(base / "appcache/librarycache/84/header-hash/library_header.jpg") << "header";
+  std::ofstream(base / "appcache/librarycache/84/header-hash/library_hero.jpg") << "hero";
 
   const auto games = discover({base});
   ASSERT_EQ(games.size(), 1U);
@@ -427,6 +431,7 @@ TEST(SteamDiscovery, FindsContentHashedLibraryCapsule) {
   EXPECT_EQ(games[0].artwork_path, games[0].portrait_path);
   EXPECT_EQ(games[0].artwork_format, "jpg");
   EXPECT_EQ(games[0].header_path.filename(), "library_header.jpg");
+  EXPECT_EQ(games[0].hero_path.filename(), "library_hero.jpg");
   fs::remove_all(base, ec);
 }
 

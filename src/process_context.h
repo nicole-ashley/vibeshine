@@ -90,10 +90,19 @@ namespace proc {
     std::string lutris_directory;
     // When present, this app should be launched via Playnite instead of direct cmd.
     std::string playnite_id;
+    // Artwork from Playnite besides the cover, which is image_path.
+    std::string playnite_background_path;
+    std::string playnite_icon_path;
     // When true, launch Playnite in fullscreen mode via the helper.
     bool playnite_fullscreen {false};
     bool frame_gen_limiter_fix;
     bool elevated;
+    // Launch splash: "auto", "image", "plain" or "off".
+    std::string launch_splash {"auto"};
+    std::string launch_splash_image;
+    std::string launch_splash_color;
+    // Show the application as soon as it opens any window, instead of waiting for full screen.
+    bool launch_splash_any_window {false};
     bool virtual_screen {false};
     // Explicit configured Monitor profile; its UUID is independent of its title.
     bool remote_monitor_profile {false};

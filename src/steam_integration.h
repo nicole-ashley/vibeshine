@@ -65,6 +65,8 @@ namespace platf::steam {
     std::filesystem::path library_path;
     std::filesystem::path icon_path;
     std::filesystem::path header_path;
+    // Wide library background, a custom one before Steam's own.
+    std::filesystem::path hero_path;
     // Best available local artwork source. Steam commonly stores this as a
     // JPEG/WebP; callers must inspect artwork_format before using it as a
     // client catalog image (it is not converted by this provider).

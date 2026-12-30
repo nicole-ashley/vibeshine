@@ -544,6 +544,7 @@ namespace confighttp {
   // Helper to keep confighttp.cpp free of Playnite details
   void enhance_app_with_playnite_cover(nlohmann::json &input_tree);
   void enhance_app_with_playnite_icon(nlohmann::json &input_tree);
+  void enhance_app_with_playnite_background(nlohmann::json &input_tree, const nlohmann::json &saved_apps);
   // New: download Playnite-related logs as a ZIP
 
   // RTSS status endpoint (Windows-only)
@@ -1611,6 +1612,7 @@ namespace confighttp {
         "gen1-framegen-fix",
         "gen2-framegen-fix",
         "dlss-framegen-capture-fix",  // backward compatibility
+        "launch-splash-any-window",
         "lossless-scaling-enabled",
         "lossless-scaling-framegen",
         "lossless-scaling-legacy-auto-detect"
@@ -1972,6 +1974,7 @@ namespace confighttp {
 #ifdef _WIN32
       enhance_app_with_playnite_cover(input_tree);
       enhance_app_with_playnite_icon(input_tree);
+      enhance_app_with_playnite_background(input_tree, file_tree.value("apps", nlohmann::json::array()));
       try {
         // A marked profile owns its literal identity even with Playnite metadata.
         if (!remote_session::marked_monitor_profile(input_tree) &&

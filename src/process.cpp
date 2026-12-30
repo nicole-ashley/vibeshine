@@ -53,6 +53,7 @@
 #include "crypto.h"
 #include "deferred_action.h"
 #include "file_clock.h"
+#include "launch_splash_scene.h"
 #if defined(_WIN32) || defined(__linux__)
   #include "display_helper_integration.h"
   #include "remote_display_topology.h"
@@ -68,10 +69,12 @@
   #include "platform/windows/display.h"
   #include "platform/windows/frame_limiter.h"
   #include "platform/windows/ipc/misc_utils.h"
+  #include "platform/windows/launch_reveal.h"
   #include "platform/windows/lossless_scaling_paths.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/playnite_integration.h"
   #include "platform/windows/virtual_display_cleanup.h"
+  #include "steam_artwork.h"
   #include "tools/playnite_launcher/focus_utils.h"
   #include "tools/playnite_launcher/lossless_scaling.h"
 
@@ -1041,6 +1044,7 @@ namespace proc {
 #ifdef _WIN32
     _lossless_stop_requested.store(other._lossless_stop_requested.load(std::memory_order_acquire), std::memory_order_release);
     _deferred_launch = other._deferred_launch.load(std::memory_order_acquire);
+    _launch_splash = std::exchange(other._launch_splash, 0);
     other._lossless_profile_applied = false;
 #endif
   }
@@ -1074,6 +1078,7 @@ namespace proc {
       _app_prep_begin = other._app_prep_begin;
 #ifdef _WIN32
       _deferred_launch = other._deferred_launch.load(std::memory_order_acquire);
+      _launch_splash = std::exchange(other._launch_splash, 0);
       _lossless_thread = std::move(other._lossless_thread);
       _lossless_stop_requested.store(other._lossless_stop_requested.load(std::memory_order_acquire), std::memory_order_release);
       _lossless_profile_applied = other._lossless_profile_applied;
@@ -2129,6 +2134,44 @@ namespace proc {
   }
 #endif
 
+#ifdef _WIN32
+  void proc_t::show_launch_splash() {
+    _launch_splash = 0;
+    launch_splash::remove();
+    const bool launches_something = !_app.playnite_id.empty() || !_app.cmd.empty() || !_app.detached.empty();
+    if (!launches_something || platf::dxgi::is_secure_desktop_active()) {
+      return;
+    }
+    std::string cover;
+    if (!launch_splash::art::is_placeholder(_app.image_path)) {
+      cover = validate_app_image_path(_app.image_path);
+      if (cover == DEFAULT_APP_IMAGE_PATH) {
+        cover.clear();
+      }
+    }
+    std::string steam_hero;
+    std::uint32_t steam_app_id = 0;
+    std::from_chars(_app.steam_id.data(), _app.steam_id.data() + _app.steam_id.size(), steam_app_id);
+    if (steam_app_id != 0) {
+      const auto hero = platf::steam::artwork::hero_cache_path(platf::appdata(), steam_app_id);
+      std::error_code ec;
+      if (std::filesystem::is_regular_file(hero, ec)) {
+        steam_hero = hero.string();
+      }
+    }
+    auto source = launch_splash::choose_source(
+      {_app.launch_splash, _app.launch_splash_image, _app.launch_splash_color},
+      {config::launch_splash.enabled, config::launch_splash.image, config::launch_splash.image_always, config::launch_splash.color},
+      {_app.playnite_background_path, steam_hero, cover, _app.playnite_icon_path}
+    );
+    if (!source) {
+      return;
+    }
+    const std::filesystem::path locales {SUNSHINE_ASSETS_DIR "/web/v2/assets/locale"};
+    _launch_splash = launch_splash::show({_app.name, std::move(*source), launch_splash::load_texts(locales, config::sunshine.locale)});
+  }
+#endif
+
   int proc_t::launch_app_commands(bool stream_lifecycle_lock_held, bool config_read_gate_held) {
     std::error_code ec;
     // Executed when returning from function
@@ -2137,6 +2180,8 @@ namespace proc {
     });
 
 #ifdef _WIN32
+    show_launch_splash();
+    launch_splash::set_message(_launch_splash, launch_splash::message_e::starting);
     std::unordered_set<DWORD> lossless_baseline_pids;
     bool lossless_monitor_started = false;
     std::string lossless_install_dir_hint;
@@ -2224,6 +2269,9 @@ namespace proc {
 
     // Playnite-backed apps: invoke via Playnite and treat as placebo (lifetime managed via Playnite status)
 #ifdef _WIN32
+    if (_launch_splash != 0) {
+      platf::launch_reveal::begin({_launch_splash, _app.name, _app.playnite_id, _app.steam_install_dir, _app.launch_splash_any_window});
+    }
     if (!_app.playnite_id.empty() && _app.cmd.empty()) {
       // Auto-update Playnite plugin if an update is available
       try {
@@ -2753,6 +2801,10 @@ namespace proc {
 
     // Stop launch-time focus work before tearing down the application.
     _app_focus.reset();
+#ifdef _WIN32
+    platf::launch_reveal::end();
+    launch_splash::release();
+#endif
 
     // Mark termination before process teardown so a concurrent final audio
     // owner restores directly instead of retaining state for the ended app.
@@ -2776,6 +2828,7 @@ namespace proc {
     _env["VIBESHINE_DUALSENSE_HAPTICS_MAPPING"] = "";
     _env["VIBESHINE_DUALSENSE_HAPTICS_DLL"] = "";
     _deferred_launch = false;
+    _launch_splash = 0;
     _lossless_should_start_support = false;
     stop_lossless_scaling_support();
 #endif
@@ -4084,6 +4137,12 @@ namespace proc {
         if (playnite_id) {
           ctx.playnite_id = parse_env_val(this_env, *playnite_id);
         }
+        ctx.playnite_background_path = app_node.get<std::string>("playnite-background-path"s, "");
+        ctx.playnite_icon_path = app_node.get<std::string>("playnite-icon-path"s, "");
+        ctx.launch_splash = app_node.get<std::string>("launch-splash"s, "auto");
+        ctx.launch_splash_image = parse_env_val(this_env, app_node.get<std::string>("launch-splash-image"s, ""));
+        ctx.launch_splash_color = app_node.get<std::string>("launch-splash-color"s, "");
+        ctx.launch_splash_any_window = app_node.get<bool>("launch-splash-any-window"s, false);
         // Optional Playnite fullscreen launcher flag
         try {
           auto pfs = app_node.get_optional<bool>("playnite-fullscreen"s);

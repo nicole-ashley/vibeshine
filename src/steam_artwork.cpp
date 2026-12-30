@@ -766,6 +766,30 @@ namespace platf::steam::artwork {
     return appdata / "covers" / ("steam_" + std::to_string(app_id) + ".png");
   }
 
+  fs::path hero_cache_path(const fs::path &appdata, std::uint32_t app_id) {
+    return appdata / "covers" / ("steam_" + std::to_string(app_id) + "_hero");
+  }
+
+  static void sync_hero(const fs::path &source, const fs::path &output) {
+    if (source.empty()) return;
+    const auto read_source = [](auto read) {
+#ifdef _WIN32
+      return windows_discovery::read_user_source(read);
+#else
+      return read();
+#endif
+    };
+    const auto fp = read_source([&]() { return fingerprint(source); });
+    if (!fp || fp->size > max_remote_bytes) return;
+    source_fingerprint_t cached;
+    if (regular(output) && read_meta(sidecar_path(output), cached) && cached == *fp) return;
+    const auto bytes = read_source([&]() { return read_bytes(source); });
+    if (bytes.empty() || codec_id_for({}, bytes) == AV_CODEC_ID_NONE) return;
+    std::error_code ec;
+    fs::create_directories(output.parent_path(), ec);
+    if (write_output(output, bytes)) write_meta(sidecar_path(output), *fp);
+  }
+
   static sync_result_t sync_to_impl(const fs::path &source, const fs::path &output, bool trusted_cache) {
     sync_result_t result;
     const auto read_source = [trusted_cache](auto read) {
@@ -930,6 +954,7 @@ namespace platf::steam::artwork {
     std::map<std::string, std::vector<game_t *>> pending;
     for (auto &game : games) {
       game.artwork_client_path.clear();
+      sync_hero(game.hero_path, hero_cache_path(appdata, game.app_id));
       auto source = !game.artwork_path.empty() ? game.artwork_path : game.boxart_path;
       if (!game.session_artwork_revision.empty()) {
         source = session_cover("steam", game.app_id, game.session_artwork_revision,

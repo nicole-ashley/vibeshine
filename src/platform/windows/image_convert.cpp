@@ -17,19 +17,47 @@
 
 namespace platf::img {
 
-  struct CoInitGuard {
-    bool inited = false;
+  CoInitGuard::CoInitGuard():
+      inited(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) {}
 
-    CoInitGuard() {
-      inited = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
+  CoInitGuard::~CoInitGuard() {
+    if (inited) {
+      CoUninitialize();
     }
+  }
 
-    ~CoInitGuard() {
-      if (inited) {
-        CoUninitialize();
+  launch_splash::art::image_t load_image(const std::wstring &src_path, const unsigned int maximum_side) {
+    const CoInitGuard co;
+    winrt::com_ptr<IWICImagingFactory> factory;
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    winrt::com_ptr<IWICBitmapFrameDecode> frame;
+    UINT width = 0, height = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put()))) ||
+        FAILED(factory->CreateDecoderFromFilename(src_path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.put())) ||
+        FAILED(decoder->GetFrame(0, frame.put())) ||
+        FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0) {
+      return {};
+    }
+    IWICBitmapSource *source = frame.get();
+    winrt::com_ptr<IWICBitmapScaler> scaler;
+    if (const auto side = std::max(width, height); side > maximum_side) {
+      width = std::max(1u, static_cast<UINT>(static_cast<std::uint64_t>(width) * maximum_side / side));
+      height = std::max(1u, static_cast<UINT>(static_cast<std::uint64_t>(height) * maximum_side / side));
+      if (FAILED(factory->CreateBitmapScaler(scaler.put())) ||
+          FAILED(scaler->Initialize(source, width, height, WICBitmapInterpolationModeFant))) {
+        return {};
       }
+      source = scaler.get();
     }
-  };
+    winrt::com_ptr<IWICFormatConverter> converter;
+    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * height * 4);
+    if (FAILED(factory->CreateFormatConverter(converter.put())) ||
+        FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)) ||
+        FAILED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(pixels.size()), pixels.data()))) {
+      return {};
+    }
+    return {static_cast<int>(width), static_cast<int>(height), std::move(pixels)};
+  }
 
   bool convert_to_png_96dpi(const std::wstring &src_path, const std::wstring &dst_path) {
     CoInitGuard co;

@@ -12,6 +12,7 @@
 #include "src/platform/windows/image_convert.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -24,6 +25,14 @@ namespace platf::playnite::sync {
   bool convert_playnite_image_to_png(const std::string &src_path, const std::filesystem::path &dst);
   void apply_game_metadata_to_app(const Game &g, nlohmann::json &app, const std::filesystem::path &covers_root);
   void apply_game_metadata_to_app(const Game &g, nlohmann::json &app);
+
+  /**
+   * @brief The file with a game's background picture.
+   *
+   * Starts a download in the background when Playnite only has a web address. Until that
+   * is finished the returned file does not exist.
+   */
+  std::optional<std::string> background_file(const std::string &game_id, const std::optional<std::string> &background, const std::filesystem::path &covers_root);
   void write_and_refresh_apps(nlohmann::json &root, const std::string &apps_path);
 
   // Orchestration helper: refreshes linked Playnite app metadata and, when enabled,
