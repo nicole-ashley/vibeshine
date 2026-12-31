@@ -29,6 +29,7 @@ namespace platf {
 
 namespace pyrowave::host {
   struct session_params_t {
+    bool launch_splash = false;  ///< Whether this stream shows the display that applications are launched on.
     int width = 0;
     int height = 0;
     bool yuv444 = false;
@@ -74,6 +75,11 @@ namespace pyrowave::host {
 
     /// Apply a new encoder bitrate (dynamic bitrate); only the per-frame budget changes.
     virtual void set_bitrate(int bitrate_kbps) = 0;
+
+    /// Whether the picture changes without a new capture, because a launch splash is shown or has just ended.
+    virtual bool splash_animating() const {
+      return false;
+    }
 
     /// Account for every frame submitted for encoding, including repeats.
     virtual void on_frame(std::chrono::steady_clock::time_point when) = 0;

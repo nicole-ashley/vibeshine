@@ -211,6 +211,7 @@ namespace proc {
     std::atomic_bool _deferred_launch {false};
     // Identifies the launch splash of the running application; 0 without one.
     std::uint64_t _launch_splash {0};
+    std::string _launch_install_dir;
     bool _lossless_should_start_support {false};
     playnite_launcher::lossless::lossless_scaling_app_metadata _lossless_metadata {};
 #endif

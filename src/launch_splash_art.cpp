@@ -223,6 +223,95 @@ namespace launch_splash::art {
       };
       return {channel(5), channel(3), channel(1)};
     }
+    std::vector<std::uint8_t> blurred_glow(const std::vector<std::uint8_t> &coverage, const int width, const int height, const double size) {
+      struct layer_t {
+        double sigma;  // In text sizes.
+        float strength;
+      };
+
+      // A thin edge around the letters, inside of two wide clouds.
+      constexpr std::array<layer_t, 3> layers {{{0.12, 0.9f}, {0.6, 1.0f}, {glow_reach / 3.5, 3.2f}}};
+      constexpr float darkest = 0.85f;
+      std::vector<float> light(coverage.size(), 1.0f);
+      for (const auto &[share, strength] : layers) {
+        // Blur a small copy: the result has no detail to lose.
+        const double sigma = std::max(share * size, 0.5);
+        const int step = std::max(1, static_cast<int>(sigma / 2));
+        const int columns = (width + step - 1) / step;
+        const int rows = (height + step - 1) / step;
+        std::vector<float> cells(static_cast<std::size_t>(columns) * rows);
+        for (int y = 0; y < height; ++y) {
+          const auto *in = &coverage[static_cast<std::size_t>(y) * width];
+          auto *out = &cells[static_cast<std::size_t>(y / step) * columns];
+          for (int x = 0; x < width; ++x) {
+            out[x / step] += in[x] / (255.0f * static_cast<float>(step * step));
+          }
+        }
+
+        const int radius = static_cast<int>(std::ceil(sigma / step * 3.5));
+        std::vector<float> kernel(2 * radius + 1);
+        float total = 0;
+        for (int i = -radius; i <= radius; ++i) {
+          const double distance = i * step / sigma;
+          total += kernel[i + radius] = static_cast<float>(std::exp(-distance * distance / 2));
+        }
+        std::vector<float> across(cells.size());
+        std::vector<float> blurred(cells.size());
+        for (int y = 0; y < rows; ++y) {
+          const auto row = static_cast<std::size_t>(y) * columns;
+          for (int x = 0; x < columns; ++x) {
+            if (cells[row + x] == 0) {
+              continue;
+            }
+            for (int i = std::max(-radius, -x); i <= std::min(radius, columns - 1 - x); ++i) {
+              across[row + x + i] += cells[row + x] * kernel[i + radius] / total;
+            }
+          }
+        }
+        for (int y = 0; y < rows; ++y) {
+          auto *out = &blurred[static_cast<std::size_t>(y) * columns];
+          for (int from = std::max(0, y - radius); from <= std::min(rows - 1, y + radius); ++from) {
+            const auto *in = &across[static_cast<std::size_t>(from) * columns];
+            const float weight = kernel[from - y + radius] / total;
+            for (int x = 0; x < columns; ++x) {
+              out[x] += in[x] * weight;
+            }
+          }
+        }
+
+        std::vector<float> line(columns);
+        for (int y = 0; y < height; ++y) {
+          const float cell_y = std::clamp((static_cast<float>(y) + 0.5f) / static_cast<float>(step) - 0.5f, 0.0f, static_cast<float>(rows - 1));
+          const int upper = static_cast<int>(cell_y);
+          const int lower = std::min(upper + 1, rows - 1);
+          float most = 0;
+          for (int x = 0; x < columns; ++x) {
+            line[x] = std::lerp(blurred[static_cast<std::size_t>(upper) * columns + x], blurred[static_cast<std::size_t>(lower) * columns + x], cell_y - static_cast<float>(upper));
+            most = std::max(most, line[x]);
+          }
+          if (most * strength < 0.001f) {
+            continue;
+          }
+          auto *out = &light[static_cast<std::size_t>(y) * width];
+          for (int x = 0; x < width; ++x) {
+            const float cell_x = std::clamp((static_cast<float>(x) + 0.5f) / static_cast<float>(step) - 0.5f, 0.0f, static_cast<float>(columns - 1));
+            const int left = static_cast<int>(cell_x);
+            const float value = line[left] + (line[std::min(left + 1, columns - 1)] - line[left]) * (cell_x - static_cast<float>(left));
+            out[x] *= 1.0f - std::min(value * strength, darkest);
+          }
+        }
+      }
+      std::vector<std::uint8_t> glow(coverage.size());
+      for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+          const auto i = static_cast<std::size_t>(y) * width + x;
+          if (light[i] < 1) {
+            glow[i] = to_byte((1.0f - light[i]) * 255.0f, x, y);
+          }
+        }
+      }
+      return glow;
+    }
   }  // namespace
 
   std::optional<color_t> parse_color(std::string_view text) {
@@ -271,6 +360,75 @@ namespace launch_splash::art {
       return kind_e::icon;
     }
     return shape >= 1.4 && image.width >= 900 ? kind_e::background : kind_e::cover;
+  }
+
+  std::vector<std::uint8_t> text_glow(const std::vector<std::uint8_t> &coverage, const int width, const int height, const double size) {
+    int left = width;
+    int right = 0;
+    int top = height;
+    int bottom = 0;
+    for (int y = 0; y < height; ++y) {
+      const auto row = coverage.begin() + static_cast<std::ptrdiff_t>(y) * width;
+      const auto first = std::find_if(row, row + width, [](const std::uint8_t value) {
+        return value != 0;
+      });
+      if (first == row + width) {
+        continue;
+      }
+      left = std::min(left, static_cast<int>(first - row));
+      for (int x = width; x > right; --x) {
+        if (row[x - 1] != 0) {
+          right = x;
+        }
+      }
+      top = std::min(top, y);
+      bottom = y + 1;
+    }
+    std::vector<std::uint8_t> glow(coverage.size());
+    if (right == 0) {
+      return glow;
+    }
+    // Only the surroundings of the text, because this runs while the stream waits.
+    const int margin = static_cast<int>(std::ceil(size * glow_reach));
+    left = std::max(0, left - margin);
+    right = std::min(width, right + margin);
+    top = std::max(0, top - margin);
+    bottom = std::min(height, bottom + margin);
+    const int columns = right - left;
+    std::vector<std::uint8_t> part(static_cast<std::size_t>(columns) * (bottom - top));
+    for (int y = top; y < bottom; ++y) {
+      std::copy_n(coverage.begin() + static_cast<std::ptrdiff_t>(y) * width + left, columns, part.begin() + static_cast<std::ptrdiff_t>(y - top) * columns);
+    }
+    part = blurred_glow(part, columns, bottom - top, size);
+    for (int y = top; y < bottom; ++y) {
+      std::copy_n(part.begin() + static_cast<std::ptrdiff_t>(y - top) * columns, columns, glow.begin() + static_cast<std::ptrdiff_t>(y) * width + left);
+    }
+    return glow;
+  }
+
+  void draw_name(canvas_t &canvas, const std::vector<std::uint8_t> &coverage, const int top, const double size) {
+    auto &picture = canvas.picture;
+    const auto width = static_cast<std::size_t>(picture.width);
+    const int value = text_value(canvas);
+    const auto mix = [](std::uint8_t *out, const int to, const int alpha) {
+      for (int c = 0; c < 3; ++c) {
+        out[c] = static_cast<std::uint8_t>((out[c] * (255 - alpha) + to * alpha + 127) / 255);
+      }
+    };
+    if (canvas.glow) {
+      const int margin = static_cast<int>(std::ceil(size * glow_reach));
+      const int first = std::max(0, top - margin);
+      const int last = std::min(picture.height, top + static_cast<int>(coverage.size() / width) + margin);
+      std::vector<std::uint8_t> padded(width * (last - first));
+      std::ranges::copy(coverage, padded.begin() + static_cast<std::ptrdiff_t>(width * (top - first)));
+      const auto glow = text_glow(padded, picture.width, last - first, size);
+      for (std::size_t i = 0; i < glow.size(); ++i) {
+        mix(&picture.bgra[(width * first + i) * 4], 0, glow[i]);
+      }
+    }
+    for (std::size_t i = 0; i < coverage.size(); ++i) {
+      mix(&picture.bgra[(width * top + i) * 4], value, coverage[i]);
+    }
   }
 
   std::optional<color_t> dark_hue(const image_t &icon) {
@@ -329,6 +487,7 @@ namespace launch_splash::art {
     const auto artwork = premultiplied(image);
     if (kind == kind_e::background) {
       draw(canvas.picture, filled(artwork, width, height), 0, 0);
+      canvas.glow = true;
       shade_bottom(canvas.picture, 0.52, source.chosen_by_user ? 0.65f : 0.80f);
       if (!source.chosen_by_user) {
         canvas.name_y = 0.72;
@@ -347,6 +506,7 @@ namespace launch_splash::art {
       const int h = std::max(1, static_cast<int>(std::lround(image.height * scale)));
       draw(canvas.picture, resized(artwork, 0, 0, image.width, image.height, w, h), (width - w) / 2, static_cast<int>(height * 0.40) - h / 2);
       canvas.spinner_y = 0.785;
+      canvas.glow = true;
       return canvas;
     }
 

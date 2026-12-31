@@ -66,6 +66,8 @@ namespace platf::steam::artwork {
   std::filesystem::path cache_path(const std::filesystem::path &appdata, std::uint32_t app_id);
 
   // Where prepare() keeps a copy of the game's wide library background, in its original format.
+  // Copy the game's library background there if it has one.
+  void cache_hero(const game_t &game, const std::filesystem::path &appdata);
   std::filesystem::path hero_cache_path(const std::filesystem::path &appdata, std::uint32_t app_id);
 
   // Convert a local provider image to a caller-owned managed PNG path. This

@@ -410,6 +410,35 @@ TEST(SteamDiscovery, FindsModernCentralPortraitForExternalLibrary) {
   fs::remove_all(base, ec);
 }
 
+#ifdef __linux__
+TEST(SteamIntegration, FindsOneInstalledGame) {
+  using namespace platf::steam;
+  const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count() ^ static_cast<long long>(std::random_device {}());
+  const auto home = fs::temp_directory_path() / ("vibepollo-steam-find-test-" + std::to_string(nonce));
+  const auto root = home / ".local/share/Steam";
+  std::error_code ec;
+  fs::create_directories(root / "appcache/librarycache/42", ec);
+  for (const auto *id : {"42", "84"}) {
+    fs::create_directories(root / "steamapps/common" / id, ec);
+    std::ofstream(root / "steamapps" / ("appmanifest_" + std::string {id} + ".acf"))
+      << R"VDF("AppState" { "appid" ")VDF" << id << R"VDF(" "name" "Game" "installdir" ")VDF" << id << R"VDF(" })VDF";
+  }
+  std::ofstream(root / "appcache/librarycache/42/library_hero.jpg") << "hero";
+  scoped_environment home_variable {"HOME", home.string()};
+  scoped_environment xdg {"XDG_DATA_HOME", (home / ".local/share").string()};
+
+  const auto game = find_installed(42);
+  ASSERT_TRUE(game);
+  EXPECT_EQ(game->app_id, 42u);
+  EXPECT_EQ(game->install_dir.filename(), "42");
+  EXPECT_EQ(game->hero_path.filename(), "library_hero.jpg");
+  EXPECT_FALSE(find_installed(7));
+  EXPECT_FALSE(find_installed(0));
+  EXPECT_EQ(discover().size(), 2u);
+  fs::remove_all(home, ec);
+}
+#endif
+
 TEST(SteamDiscovery, FindsContentHashedLibraryCapsule) {
   const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count() ^ static_cast<long long>(std::random_device {}());
   const auto base = fs::temp_directory_path() / ("vibeshine-steam-hashed-art-test-" + std::to_string(nonce));

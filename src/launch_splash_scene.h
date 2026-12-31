@@ -6,9 +6,11 @@
 
 #include "launch_splash.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace launch_splash {
@@ -33,6 +35,11 @@ namespace launch_splash {
    * @return Nothing when the application should not have a splash.
    */
   std::optional<art::source_t> choose_source(const app_settings_t &app, const global_settings_t &global, std::vector<std::string> artwork);
+
+  /**
+   * @brief The game that a command starts through Steam, or 0. Games that were added to Steam by hand do not count.
+   */
+  std::uint32_t steam_app_id(std::string_view command);
 
   /**
    * @brief Read the splash's sentences from the web interface's translations.

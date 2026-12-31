@@ -57,7 +57,34 @@ namespace launch_splash::art {
     double spinner_y {0.81};
     double spinner_radius {0.022};
     bool dark_text {false};
+    // Artwork behind the text can be bright, so the text needs a glow.
+    bool glow {false};
   };
+
+  /**
+   * @brief Red, green and blue of the text on a canvas.
+   */
+  constexpr int text_value(const canvas_t &canvas) {
+    return canvas.dark_text ? 28 : 255;
+  }
+
+  // How far the glow reaches, in text sizes.
+  constexpr double glow_reach = 6.3;
+
+  /**
+   * @brief A soft black glow that keeps white text readable on bright pictures.
+   * @param coverage One byte per pixel.
+   * @param size The text's size in pixels.
+   * @return How much to darken each pixel, 0 to 255.
+   */
+  std::vector<std::uint8_t> text_glow(const std::vector<std::uint8_t> &coverage, int width, int height, double size);
+
+  /**
+   * @brief Draw the name, with its glow, into the picture.
+   * @param coverage Whole rows of the picture, one byte per pixel.
+   * @param top The first of these rows.
+   */
+  void draw_name(canvas_t &canvas, const std::vector<std::uint8_t> &coverage, int top, double size);
 
   std::optional<color_t> parse_color(std::string_view text);
 

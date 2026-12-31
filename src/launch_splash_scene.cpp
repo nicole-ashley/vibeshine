@@ -4,7 +4,10 @@
  */
 #include "launch_splash_scene.h"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
+#include <charconv>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <utility>
@@ -33,6 +36,30 @@ namespace launch_splash {
     }
     source.fallbacks = std::move(artwork);
     return source;
+  }
+
+  std::uint32_t steam_app_id(const std::string_view command) {
+    std::string text(command);
+    std::ranges::transform(text, text.begin(), [](const unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
+    for (const std::string_view start : {"steam://rungameid/", "steam://run/", "steam://launch/", "-applaunch "}) {
+      const auto position = text.find(start);
+      if (position == std::string::npos) {
+        continue;
+      }
+      const auto *digits = text.data() + position + start.size();
+      const auto *end = text.data() + text.size();
+      while (digits != end && *digits == ' ') {
+        ++digits;
+      }
+      std::uint32_t id = 0;
+      // Larger numbers are games that were added by hand.
+      if (std::from_chars(digits, end, id).ec == std::errc {}) {
+        return id;
+      }
+    }
+    return 0;
   }
 
   texts_t load_texts(const std::filesystem::path &locale_directory, const std::string &locale) {

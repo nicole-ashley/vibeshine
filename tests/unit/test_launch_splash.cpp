@@ -1,6 +1,7 @@
 #include "src/launch_splash.h"
 #include "src/launch_splash_input.h"
 #include "src/launch_splash_scene.h"
+#include "src/launch_splash_software.h"
 
 #include <filesystem>
 #include <fstream>
@@ -67,7 +68,13 @@ namespace {
     EXPECT_EQ(first->message, "Closing Game…");
     splash.mark_drawn(start + 60s);
     EXPECT_FLOAT_EQ(splash.frame(start + 61s)->brightness, 1.0f);
-    EXPECT_FALSE(splash.frame(start + 60s + closing_limit + fade_time));
+    EXPECT_TRUE(splash.showing(start + 60s + closing_limit));
+    EXPECT_FALSE(splash.frame(start + 60s + closing_hard_limit + fade_time));
+    // The stream should end soon after the application.
+    auto ended = splash;
+    ended.end(start + 90s);
+    EXPECT_TRUE(ended.showing(start + 89s + closing_limit));
+    EXPECT_FALSE(ended.showing(start + 90s + closing_limit));
     splash.mark_drawn(start + 62s);
     EXPECT_TRUE(splash.press(start + 62s));
     EXPECT_FALSE(splash.frame(start + 63s));
@@ -274,6 +281,7 @@ namespace {
     EXPECT_EQ(pixel(light.picture, 0.5, 0.5)[0], 200);
     EXPECT_EQ(pixel(light.picture, 0.5, 0.5)[2], 240);
     EXPECT_TRUE(light.dark_text);
+    EXPECT_FALSE(light.glow);
     EXPECT_TRUE(light.name_y);
     EXPECT_FALSE(art::compose({}, {}, 64, 36).dark_text);
   }
@@ -281,6 +289,7 @@ namespace {
   TEST(LaunchSplashArt, ACoverStandsOnADarkCopyWithoutTheName) {
     const auto canvas = art::compose({}, solid(600, 900, {200, 100, 50}), 640, 360);
     EXPECT_FALSE(canvas.name_y);
+    EXPECT_TRUE(canvas.glow);
     EXPECT_NEAR(pixel(canvas.picture, 0.5, 0.43)[2], 200, 2);
     EXPECT_LT(pixel(canvas.picture, 0.05, 0.43)[2], 90);
   }
@@ -295,5 +304,123 @@ namespace {
     for (const auto &image : {solid(1, 1, {9, 9, 9}), solid(3000, 1, {9, 9, 9}), solid(1, 3000, {9, 9, 9})}) {
       EXPECT_FALSE(art::compose({}, image, 33, 17).picture.empty());
     }
+  }
+
+  TEST(LaunchSplashArt, TextGlowsEvenlyAndFadesOut) {
+    std::vector<std::uint8_t> coverage(400 * 300);
+    for (int y = 145; y < 155; ++y) {
+      std::fill_n(coverage.begin() + y * 400 + 195, 10, 255);
+    }
+    const auto glow = art::text_glow(coverage, 400, 300, 20);
+    const auto at = [&](const int x, const int y) {
+      return static_cast<int>(glow[y * 400 + x]);
+    };
+    EXPECT_GT(at(199, 149), at(210, 149));
+    EXPECT_GT(at(210, 149), at(230, 149));
+    EXPECT_GT(at(230, 149), 0);
+    // No side is darker, unlike a shadow.
+    EXPECT_NEAR(at(215, 149), at(184, 149), 2);
+    EXPECT_NEAR(at(199, 165), at(199, 134), 2);
+    EXPECT_EQ(at(0, 0), 0);
+    EXPECT_EQ(at(199, 149 - static_cast<int>(20 * art::glow_reach) - 12), 0);
+  }
+
+  TEST(LaunchSplashArt, OnlyANameOnArtworkGlows) {
+    std::vector<std::uint8_t> coverage(200 * 4);
+    std::fill_n(coverage.begin() + 90, 20, 255);
+    art::canvas_t canvas;
+    canvas.picture = solid(200, 100, {200, 200, 200});
+    canvas.glow = true;
+    art::draw_name(canvas, coverage, 50, 5);
+    EXPECT_EQ(canvas.picture.bgra[(50 * 200 + 100) * 4], 255);
+    EXPECT_LT(pixel(canvas.picture, 0.5, 0.48)[0], 190);
+    EXPECT_EQ(pixel(canvas.picture, 0.0, 0.0)[0], 200);
+
+    canvas.picture = solid(200, 100, {200, 200, 200});
+    canvas.glow = false;
+    art::draw_name(canvas, coverage, 50, 5);
+    EXPECT_EQ(pixel(canvas.picture, 0.5, 0.48)[0], 200);
+    software::strip_t strip {50, 4, coverage};
+    software::add_glow(strip, canvas, 5);
+    EXPECT_TRUE(strip.glow.empty());
+  }
+
+  TEST(LaunchSplash, TheSpinnersGlowFadesWithIt) {
+    auto canvas = std::make_shared<art::canvas_t>();
+    canvas->picture = solid(200, 100, {200, 200, 200});
+    canvas->spinner_radius = 0.1;
+    canvas->glow = true;
+    software::strip_t message {50, 50, std::vector<std::uint8_t>(200 * 50)};
+    add_glow(message, *canvas, 5);
+    software::blender_t blender;
+    blender.set(canvas, message);
+    frame_t frame;
+    const auto beside = [&](const float opacity) {
+      frame.spinner_opacity = opacity;
+      // Just outside of the ring.
+      return static_cast<int>(blender.draw(frame, nullptr, 0)[(81 * 200 + 113) * 4]);
+    };
+    EXPECT_EQ(beside(0), 200);
+    const int half = beside(0.5);
+    const int full = beside(1);
+    EXPECT_LT(half, 200);
+    EXPECT_LT(full, half);
+    EXPECT_EQ(beside(0), 200);
+  }
+
+  TEST(LaunchSplash, FindsSteamGamesInCommands) {
+    EXPECT_EQ(steam_app_id("steam://rungameid/1234"), 1234u);
+    EXPECT_EQ(steam_app_id("cmd /c start steam://run/1234//-windowed/"), 1234u);
+    EXPECT_EQ(steam_app_id(R"("C:\\Program Files (x86)\\Steam\\Steam.exe" -applaunch 1234 -novid)"), 1234u);
+    EXPECT_EQ(steam_app_id("Steam://RunGameID/1234"), 1234u);
+    // Added to Steam by hand.
+    EXPECT_EQ(steam_app_id("steam://rungameid/12345678901234567890"), 0u);
+    EXPECT_EQ(steam_app_id("steam://open/bigpicture"), 0u);
+    EXPECT_EQ(steam_app_id("notepad.exe"), 0u);
+    EXPECT_EQ(steam_app_id(""), 0u);
+  }
+
+  TEST(LaunchSplash, DrawsInMainMemory) {
+    auto canvas = std::make_shared<art::canvas_t>();
+    canvas->picture = solid(200, 100, {100, 50, 0});
+    software::strip_t message {90, 1, std::vector<std::uint8_t>(200)};
+    message.coverage[7] = 255;
+    software::blender_t blender;
+    blender.set(canvas, message);
+
+    frame_t frame;
+    const auto pixel = [](const std::uint8_t *picture, const int x, const int y) {
+      const auto *at = picture + (y * 200 + x) * 4;
+      return art::color_t {at[2], at[1], at[0]};
+    };
+    // Rows of the captured picture can be padded.
+    std::vector<std::uint8_t> captured(100 * 900, 200);
+    auto *picture = blender.draw(frame, captured.data(), 900);
+    EXPECT_EQ(pixel(picture, 0, 0), (art::color_t {100, 50, 0}));
+    EXPECT_EQ(pixel(picture, 7, 90), (art::color_t {255, 255, 255}));
+    EXPECT_EQ(pixel(picture, 8, 90), (art::color_t {100, 50, 0}));
+
+    // The spinner's bright quarter starts at the top and moves clockwise without leaving a trail.
+    canvas->spinner_radius = 0.1;
+    frame.spinner_opacity = 1;
+    picture = blender.draw(frame, captured.data(), 900);
+    const auto top = pixel(picture, 99, 71);
+    const auto bottom = pixel(picture, 99, 90);
+    EXPECT_GT(top.b, bottom.b);
+    EXPECT_GT(bottom.b, 0);
+    frame.spinner_turn = 0.5;
+    picture = blender.draw(frame, captured.data(), 900);
+    EXPECT_GT(pixel(picture, 100, 90).b, pixel(picture, 100, 71).b);
+    frame.spinner_opacity = 0;
+    EXPECT_EQ(pixel(blender.draw(frame, captured.data(), 900), 99, 90), (art::color_t {100, 50, 0}));
+
+    frame.brightness = 0.5;
+    EXPECT_EQ(pixel(blender.draw(frame, captured.data(), 900), 0, 0), (art::color_t {50, 25, 0}));
+    frame.brightness = 1;
+    frame.opacity = 0.5;
+    EXPECT_EQ(pixel(blender.draw(frame, captured.data(), 900), 0, 50), (art::color_t {150, 125, 100}));
+    EXPECT_EQ(pixel(blender.draw(frame, nullptr, 0), 0, 50), (art::color_t {50, 25, 0}));
+    frame.opacity = 0;
+    EXPECT_EQ(pixel(blender.draw(frame, captured.data(), 900), 199, 99), (art::color_t {200, 200, 200}));
   }
 }  // namespace

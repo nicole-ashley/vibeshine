@@ -617,7 +617,8 @@ namespace pyrowave::d3d11 {
 
     bool process_rgb(const source_t &captured, capture_mutex_guard_t &capture_guard, ID3D11ShaderResourceView *&srv, ID3D11ComputeShader *&shader) {
       source_t source = captured;
-      if (!snapshot_rgb(source.srv)) {
+      const bool blank = source.srv == nullptr;
+      if (!blank && !snapshot_rgb(source.srv)) {
         return false;
       }
       // The copy is ordered on this device before ReleaseSync. NGX never
@@ -625,15 +626,18 @@ namespace pyrowave::d3d11 {
       if (FAILED(capture_guard.release())) {
         return false;
       }
-      source.srv = transform_srv.Get();
+      source.srv = blank ? nullptr : transform_srv.Get();
       source.mutex = nullptr;
       try {
-        if (!config.transform_rgb(transform_texture.Get(), source) || !source.srv) {
+        if (!config.transform_rgb(blank ? nullptr : transform_texture.Get(), source)) {
           return false;
         }
       } catch (const std::exception &e) {
         error(std::string("RGB processing failed: ") + e.what());
         return false;
+      }
+      if (!source.srv) {
+        return blank;  // Still black.
       }
       shader = shader_for(source.transfer);
       if (!shader) {
@@ -649,6 +653,13 @@ namespace pyrowave::d3d11 {
       }
       srv = source.srv;
       return true;
+    }
+
+    bool wants_transform(const source_t &source) {
+      if (!config.transform_rgb) {
+        return false;
+      }
+      return config.wants_transform ? config.wants_transform(source) : source.srv != nullptr;
     }
 
     result_e convert(const source_t &source) {
@@ -715,7 +726,7 @@ namespace pyrowave::d3d11 {
       }
 
       ID3D11ShaderResourceView *rgb_srv = source.srv;
-      if (!blank && config.transform_rgb && !process_rgb(source, capture_guard, rgb_srv, shader)) {
+      if (wants_transform(source) && !process_rgb(source, capture_guard, rgb_srv, shader)) {
         return result_e::failed;
       }
       ID3D11Buffer *cbs[] = {color_matrix.Get(), sdr_to_pq_params.Get(), params.Get()};

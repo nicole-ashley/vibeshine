@@ -790,6 +790,10 @@ namespace platf::steam::artwork {
     if (write_output(output, bytes)) write_meta(sidecar_path(output), *fp);
   }
 
+  void cache_hero(const game_t &game, const fs::path &appdata) {
+    sync_hero(game.hero_path, hero_cache_path(appdata, game.app_id));
+  }
+
   static sync_result_t sync_to_impl(const fs::path &source, const fs::path &output, bool trusted_cache) {
     sync_result_t result;
     const auto read_source = [trusted_cache](auto read) {
@@ -954,7 +958,7 @@ namespace platf::steam::artwork {
     std::map<std::string, std::vector<game_t *>> pending;
     for (auto &game : games) {
       game.artwork_client_path.clear();
-      sync_hero(game.hero_path, hero_cache_path(appdata, game.app_id));
+      cache_hero(game, appdata);
       auto source = !game.artwork_path.empty() ? game.artwork_path : game.boxart_path;
       if (!game.session_artwork_revision.empty()) {
         source = session_cover("steam", game.app_id, game.session_artwork_revision,

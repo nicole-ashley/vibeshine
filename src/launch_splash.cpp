@@ -86,13 +86,17 @@ namespace launch_splash {
       return false;
     }
     closing_ = true;
-    limit_ = closing_limit;
+    limit_ = closing_hard_limit;
     start_ = now;
     first_drawn_.reset();
     last_drawn_.reset();
     revealed_.reset();
     message_ = message_e::closing;
     return true;
+  }
+
+  void splash_t::end(const clock::time_point now) {
+    limit_ = now - start_ + closing_limit;
   }
 
   bool splash_t::press(const clock::time_point now) {
@@ -172,7 +176,10 @@ namespace launch_splash {
 
   void release() {
     std::lock_guard lock(g_mutex);
-    if (g_splash && !(g_splash->closing() && g_splash->showing(clock::now()))) {
+    const auto now = clock::now();
+    if (g_splash && g_splash->closing() && g_splash->showing(now)) {
+      g_splash->end(now);
+    } else {
       g_splash.reset();
     }
   }

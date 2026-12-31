@@ -4,7 +4,7 @@
  */
 #pragma once
 
-#include "src/launch_splash.h"
+#include "src/launch_splash_software.h"
 
 #include <cstdint>
 #include <memory>
@@ -19,6 +19,23 @@
 // clang-format on
 
 namespace platf::launch_splash_renderer {
+  /**
+   * @brief How many quarter turns a display is rotated, 0 to 3.
+   */
+  constexpr int display_turns(const DXGI_MODE_ROTATION rotation) {
+    return rotation == DXGI_MODE_ROTATION_UNSPECIFIED ? 0 : static_cast<int>(rotation) - 1;
+  }
+
+  /**
+   * @brief The finished picture without message and spinner. Shared: clients and rebuilt encoders often need the same one.
+   */
+  std::shared_ptr<const ::launch_splash::art::canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, int width, int height);
+
+  /**
+   * @brief The frame's message and hint, where they belong on the canvas.
+   */
+  ::launch_splash::software::strip_t draw_message(const ::launch_splash::art::canvas_t &canvas, const ::launch_splash::frame_t &frame);
+
   /**
    * @brief One per encoder. Not thread safe: use it on the thread that owns the device context.
    *
@@ -54,10 +71,12 @@ namespace platf::launch_splash_renderer {
     /**
      * @brief Draw the splash.
      * @param captured What the splash fades to, or null for black.
+     * @param surface What to draw on, as the display is captured.
+     * @param turns How many quarter turns the display is rotated, 0 to 3.
      * @param white scRGB value of white for floating-point surfaces.
      * @return A picture in `surface`'s size and format, or null when drawing is impossible.
      */
-    ID3D11ShaderResourceView *draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, ID3D11ShaderResourceView *captured, const surface_t &surface, float white);
+    ID3D11ShaderResourceView *draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, ID3D11ShaderResourceView *captured, const surface_t &surface, int turns, float white);
 
     /**
      * @brief Free everything. The next splash starts from scratch.
@@ -67,7 +86,7 @@ namespace platf::launch_splash_renderer {
     }
 
   private:
-    bool prepare(ID3D11Device *device, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, const surface_t &surface);
+    bool prepare(ID3D11Device *device, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, const surface_t &surface, int turns);
     bool prepare_message(ID3D11Device *device, const ::launch_splash::frame_t &frame);
 
     winrt::com_ptr<ID3D11VertexShader> vertex_shader_;
@@ -83,6 +102,9 @@ namespace platf::launch_splash_renderer {
     winrt::com_ptr<ID3D11ShaderResourceView> captured_view_;
     surface_t captured_surface_;
 
+    // The upright size.
+    int width_ {0};
+    int height_ {0};
     std::uint64_t launch_ {0};
     std::shared_ptr<const ::launch_splash::art::canvas_t> canvas_;
     winrt::com_ptr<ID3D11ShaderResourceView> picture_view_;

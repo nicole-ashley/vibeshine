@@ -26,7 +26,7 @@ namespace launch_splash {
   // Fast launches should not flash a spinner.
   constexpr std::chrono::seconds spinner_delay {1};
   constexpr std::chrono::milliseconds spinner_fade_time {300};
-  constexpr std::chrono::milliseconds spinner_turn_time {1100};
+  constexpr std::chrono::milliseconds spinner_turn_time {800};
   constexpr std::chrono::milliseconds frame_interval {33};
   // The button that started the application in the client can still be held.
   constexpr std::chrono::seconds press_grace {1};
@@ -34,6 +34,8 @@ namespace launch_splash {
   constexpr std::chrono::milliseconds drawn_recently {500};
   // Safety net in case no detector ever decides.
   constexpr std::chrono::minutes hard_limit {3};
+  constexpr std::chrono::seconds closing_hard_limit {90};
+  // How long the desktop stays hidden once the application has ended, if the stream goes on.
   constexpr std::chrono::seconds closing_limit {20};
 
   enum class message_e {
@@ -105,6 +107,11 @@ namespace launch_splash {
      * @return Whether this call did it.
      */
     bool cover(clock::time_point now);
+
+    /**
+     * @brief The application has ended, so the stream should end soon too.
+     */
+    void end(clock::time_point now);
 
     [[nodiscard]] bool closing() const {
       return closing_;

@@ -1163,7 +1163,8 @@ namespace platf::steam {
     return !default_library_roots().empty();
   }
 
-  std::vector<game_t> discover(const std::vector<fs::path> &requested_roots) {
+  // Zero finds every game.
+  static std::vector<game_t> discover_installed(const std::vector<fs::path> &requested_roots, const std::uint32_t only_app_id) {
 #ifdef _WIN32
     windows_discovery::discovery_scope scope;
 #endif
@@ -1201,6 +1202,9 @@ namespace platf::steam {
         }
         const auto filename = entry.path().filename().string();
         if (filename.rfind("appmanifest_", 0) != 0 || entry.path().extension() != ".acf") {
+          continue;
+        }
+        if (only_app_id != 0 && filename != "appmanifest_" + std::to_string(only_app_id) + ".acf") {
           continue;
         }
         std::ifstream input(entry.path());
@@ -1313,7 +1317,7 @@ namespace platf::steam {
       }
     }
     std::unordered_set<std::string> metadata_roots;
-    for (const auto &root : roots) {
+    for (const auto &root : only_app_id == 0 ? roots : std::vector<fs::path> {}) {
       const auto apps = steamapps_for(root);
       const auto steam_root = apps.empty() ? root : apps.parent_path();
       std::error_code ec;
@@ -1336,6 +1340,22 @@ namespace platf::steam {
       result.push_back(std::move(game));
     }
     return result;
+  }
+
+  std::vector<game_t> discover(const std::vector<fs::path> &requested_roots) {
+    return discover_installed(requested_roots, 0);
+  }
+
+  std::optional<game_t> find_installed(const std::uint32_t app_id) {
+    if (app_id == 0) {
+      return std::nullopt;
+    }
+    for (auto &game : discover_installed({}, app_id)) {
+      if (game.app_id == app_id) {
+        return std::move(game);
+      }
+    }
+    return std::nullopt;
   }
 
   std::vector<game_t> discover_catalog(const std::vector<fs::path> &requested_roots) {

@@ -20,6 +20,7 @@
 
 namespace platf::launch_splash_renderer {
   namespace {
+    namespace art = ::launch_splash::art;
     using ::launch_splash::art::canvas_t;
     using ::launch_splash::art::image_t;
 
@@ -41,6 +42,8 @@ namespace platf::launch_splash_renderer {
       float message_bottom;
       float white;
       float brightness;
+      std::int32_t turns;
+      std::array<std::int32_t, 3> padding;
     };
 
     static_assert(sizeof(constants_t) % 16 == 0);
@@ -137,10 +140,6 @@ namespace platf::launch_splash_renderer {
       return coverage;
     }
 
-    std::uint8_t text_value(const canvas_t &canvas) {
-      return canvas.dark_text ? 28 : 255;
-    }
-
     std::shared_ptr<const canvas_t> make_canvas(const ::launch_splash::scene_t &scene, const int width, const int height) {
       const img::CoInitGuard com;
       const auto imaging = make_imaging_factory();
@@ -156,45 +155,9 @@ namespace platf::launch_splash_renderer {
         const int strip = std::min(height, static_cast<int>(std::ceil(size * 2)));
         const int top = std::clamp(static_cast<int>(height * *canvas->name_y) - strip / 2, 0, height - strip);
         const auto coverage = draw_text(imaging.get(), width, strip, {{scene.game, height * *canvas->name_y - top, size * 0.72, true, 1.0f}});
-        const int value = text_value(*canvas);
-        auto *out = &canvas->picture.bgra[static_cast<std::size_t>(top) * width * 4];
-        for (const int alpha : coverage) {
-          for (int c = 0; c < 3; ++c) {
-            out[c] = static_cast<std::uint8_t>((out[c] * (255 - alpha) + value * alpha + 127) / 255);
-          }
-          out += 4;
-        }
+        art::draw_name(*canvas, coverage, top, size * 0.72);
       }
       return canvas;
-    }
-
-    /**
-     * @brief Finished pictures are shared: clients and rebuilt encoders often need the same one.
-     */
-    std::shared_ptr<const canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, const int width, const int height) {
-      struct entry_t {
-        std::uint64_t launch;
-        int width;
-        int height;
-        std::shared_ptr<const canvas_t> canvas;
-      };
-
-      static std::mutex mutex;
-      static std::deque<entry_t> entries;
-      std::lock_guard lock(mutex);
-      std::erase_if(entries, [&](const auto &entry) {
-        return entry.launch != frame.launch;
-      });
-      for (const auto &entry : entries) {
-        if (entry.width == width && entry.height == height) {
-          return entry.canvas;
-        }
-      }
-      entries.push_back({frame.launch, width, height, make_canvas(*frame.scene, width, height)});
-      if (entries.size() > kept_canvases) {
-        entries.pop_front();
-      }
-      return entries.back().canvas;
     }
 
     winrt::com_ptr<ID3D11ShaderResourceView> upload(ID3D11Device *device, const void *data, const UINT width, const UINT height, const UINT pitch, const DXGI_FORMAT format) {
@@ -216,6 +179,57 @@ namespace platf::launch_splash_renderer {
       return view;
     }
   }  // namespace
+
+  std::shared_ptr<const canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, const int width, const int height) {
+    struct entry_t {
+      std::uint64_t launch;
+      int width;
+      int height;
+      std::shared_ptr<const canvas_t> canvas;
+    };
+
+    static std::mutex mutex;
+    static std::deque<entry_t> entries;
+    std::lock_guard lock(mutex);
+    std::erase_if(entries, [&](const auto &entry) {
+      return entry.launch != frame.launch;
+    });
+    for (const auto &entry : entries) {
+      if (entry.width == width && entry.height == height) {
+        return entry.canvas;
+      }
+    }
+    entries.push_back({frame.launch, width, height, make_canvas(*frame.scene, width, height)});
+    if (entries.size() > kept_canvases) {
+      entries.pop_front();
+    }
+    return entries.back().canvas;
+  }
+
+  ::launch_splash::software::strip_t draw_message(const canvas_t &canvas, const ::launch_splash::frame_t &frame) {
+    const int width = canvas.picture.width;
+    const int height = canvas.picture.height;
+    // Room for the message, the hint below it and the glow around them and the spinner.
+    const double glow = canvas.glow ? message_size * art::glow_reach : 0;
+    const int top = std::clamp(static_cast<int>(height * ((canvas.glow ? std::min(canvas.message_y, canvas.spinner_y - canvas.spinner_radius) : canvas.message_y) - std::max(glow, 0.045))), 0, height - 1);
+    const int bottom = std::clamp(static_cast<int>(height * (canvas.message_y + 0.08 + glow)), top + 1, height);
+    const double center = height * canvas.message_y - top;
+    // The message stays in place when a hint appears.
+    std::vector<line_t> lines {{frame.message, center, height * message_size, false, 0.88f}};
+    if (!frame.hint.empty()) {
+      lines.push_back({frame.hint, center + height * 0.045, height * hint_size, false, 0.67f});
+    }
+    const img::CoInitGuard com;
+    const auto imaging = make_imaging_factory();
+    ::launch_splash::software::strip_t strip {top, bottom - top, {}};
+    if (imaging) {
+      strip.coverage = draw_text(imaging.get(), width, strip.height, lines);
+    } else {
+      strip.coverage.resize(static_cast<std::size_t>(width) * strip.height);
+    }
+    add_glow(strip, canvas, height * message_size);
+    return strip;
+  }
 
   bool renderer_t::remember(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11ShaderResourceView *captured) {
     winrt::com_ptr<ID3D11Resource> resource;
@@ -251,28 +265,24 @@ namespace platf::launch_splash_renderer {
     if (message_view_ && message_ == key) {
       return true;
     }
-    const auto width = static_cast<int>(output_surface_.width);
-    const auto height = static_cast<int>(output_surface_.height);
-    // Room for the message and the hint below it.
-    const int top = std::clamp(static_cast<int>(height * (canvas_->message_y - 0.045)), 0, height - 1);
-    const int bottom = std::clamp(static_cast<int>(height * (canvas_->message_y + 0.08)), top + 1, height);
-    const double center = height * canvas_->message_y - top;
-    // The message stays in place when a hint appears.
-    std::vector<line_t> lines {{frame.message, center, height * message_size, false, 0.88f}};
-    if (!frame.hint.empty()) {
-      lines.push_back({frame.hint, center + height * 0.045, height * hint_size, false, 0.67f});
+    const auto strip = draw_message(*canvas_, frame);
+    // Red is the text, green its glow and blue the spinner's glow.
+    std::vector<std::uint8_t> pixels(strip.coverage.size() * 4);
+    for (std::size_t i = 0; i < strip.coverage.size(); ++i) {
+      pixels[i * 4] = strip.coverage[i];
+      if (!strip.glow.empty()) {
+        pixels[i * 4 + 1] = strip.glow[i];
+        pixels[i * 4 + 2] = strip.spinner_glow[i];
+      }
     }
-    const img::CoInitGuard com;
-    const auto imaging = make_imaging_factory();
-    const auto coverage = imaging ? draw_text(imaging.get(), width, bottom - top, lines) : std::vector<std::uint8_t>(static_cast<std::size_t>(width) * (bottom - top));
-    message_view_ = upload(device, coverage.data(), width, bottom - top, width, DXGI_FORMAT_R8_UNORM);
+    message_view_ = upload(device, pixels.data(), width_, strip.height, width_ * 4, DXGI_FORMAT_R8G8B8A8_UNORM);
     message_ = key;
-    message_top_ = static_cast<double>(top) / height;
-    message_bottom_ = static_cast<double>(bottom) / height;
+    message_top_ = static_cast<double>(strip.top) / height_;
+    message_bottom_ = static_cast<double>(strip.top + strip.height) / height_;
     return static_cast<bool>(message_view_);
   }
 
-  bool renderer_t::prepare(ID3D11Device *device, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, const surface_t &surface) {
+  bool renderer_t::prepare(ID3D11Device *device, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, const surface_t &surface, const int turns) {
     if (!constants_) {
       D3D11_BUFFER_DESC desc {};
       desc.ByteWidth = sizeof(constants_t);
@@ -285,10 +295,6 @@ namespace platf::launch_splash_renderer {
       }
     }
     if (!output_view_ || output_surface_ != surface) {
-      if (output_surface_.width != surface.width || output_surface_.height != surface.height) {
-        picture_view_ = nullptr;
-        message_view_ = nullptr;
-      }
       output_ = nullptr;
       output_target_ = nullptr;
       output_view_ = nullptr;
@@ -308,11 +314,16 @@ namespace platf::launch_splash_renderer {
         return false;
       }
     }
-    if (!picture_view_ || launch_ != frame.launch) {
+    const bool sideways = turns % 2 != 0;
+    const auto width = static_cast<int>(sideways ? surface.height : surface.width);
+    const auto height = static_cast<int>(sideways ? surface.width : surface.height);
+    if (!picture_view_ || launch_ != frame.launch || width_ != width || height_ != height) {
+      width_ = width;
+      height_ = height;
       launch_ = frame.launch;
       message_view_ = nullptr;
-      canvas_ = shared_canvas(frame, static_cast<int>(surface.width), static_cast<int>(surface.height));
-      picture_view_ = upload(device, canvas_->picture.bgra.data(), surface.width, surface.height, surface.width * 4, DXGI_FORMAT_B8G8R8A8_UNORM);
+      canvas_ = shared_canvas(frame, width, height);
+      picture_view_ = upload(device, canvas_->picture.bgra.data(), width, height, width * 4, DXGI_FORMAT_B8G8R8A8_UNORM);
       if (!picture_view_) {
         return false;
       }
@@ -320,19 +331,19 @@ namespace platf::launch_splash_renderer {
     return prepare_message(device, frame);
   }
 
-  ID3D11ShaderResourceView *renderer_t::draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, ID3D11ShaderResourceView *captured, const surface_t &surface, const float white) {
+  ID3D11ShaderResourceView *renderer_t::draw(ID3D11Device *device, ID3D11DeviceContext *context, ID3DBlob *vertex_shader, ID3DBlob *pixel_shader, const ::launch_splash::frame_t &frame, ID3D11ShaderResourceView *captured, const surface_t &surface, const int turns, const float white) {
     if (failed_ || !vertex_shader || !pixel_shader) {
       return nullptr;
     }
-    if (surface.width == 0 || surface.height == 0 || !prepare(device, vertex_shader, pixel_shader, frame, surface)) {
+    if (surface.width == 0 || surface.height == 0 || !prepare(device, vertex_shader, pixel_shader, frame, surface, turns)) {
       failed_ = true;
       BOOST_LOG(warning) << "Launch splash: cannot draw on " << surface.width << 'x' << surface.height << " in format " << static_cast<int>(surface.format);
       return nullptr;
     }
 
-    const auto width = static_cast<float>(surface.width);
-    const auto height = static_cast<float>(surface.height);
-    const float text = static_cast<float>(text_value(*canvas_)) / 255.0f;
+    const auto width = static_cast<float>(width_);
+    const auto height = static_cast<float>(height_);
+    const float text = static_cast<float>(art::text_value(*canvas_)) / 255.0f;
     const constants_t constants {
       .text_color = {text, text, text, 1.0f},
       .size = {width, height},
@@ -345,6 +356,8 @@ namespace platf::launch_splash_renderer {
       .message_bottom = static_cast<float>(message_bottom_),
       .white = surface.format == DXGI_FORMAT_R16G16B16A16_FLOAT ? white : 0.0f,
       .brightness = frame.brightness,
+      .turns = turns,
+      .padding = {},
     };
     context->UpdateSubresource(constants_.get(), 0, nullptr, &constants, 0, 0);
 
@@ -352,7 +365,7 @@ namespace platf::launch_splash_renderer {
     std::array<ID3D11ShaderResourceView *, 3> resources {captured, picture_view_.get(), message_view_.get()};
     ID3D11RenderTargetView *target = output_target_.get();
     ID3D11Buffer *buffer = constants_.get();
-    const D3D11_VIEWPORT viewport {0, 0, width, height, 0, 1};
+    const D3D11_VIEWPORT viewport {0, 0, static_cast<float>(surface.width), static_cast<float>(surface.height), 0, 1};
     context->OMSetRenderTargets(1, &target, nullptr);
     context->RSSetViewports(1, &viewport);
     context->VSSetShader(vertex_shader_.get(), nullptr, 0);

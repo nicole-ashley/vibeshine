@@ -59,7 +59,11 @@ namespace platf::launch_reveal {
   class frame_tap_t {
   public:
     void copy(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Texture2D *frame);
-    void publish(ID3D11DeviceContext *context, const RECT &display_rect);
+    /**
+     * @param display_rect Where the display is on the desktop, counted from the top left of all displays.
+     * @param turns How many quarter turns the display is rotated, 0 to 3.
+     */
+    void publish(ID3D11DeviceContext *context, const RECT &display_rect, int turns);
 
   private:
     bool prepare(ID3D11Device *device, const D3D11_TEXTURE2D_DESC &frame);
@@ -74,6 +78,22 @@ namespace platf::launch_reveal {
     bool failed_ {false};
     bool copied_ {false};
     policy::clock::time_point copy_time_ {};
+    policy::clock::time_point last_publish_ {};
+  };
+
+  /**
+   * @brief Does the same for pictures in main memory.
+   */
+  class picture_tap_t {
+  public:
+    /**
+     * @param bgra Rows without padding.
+     * @param display_rect Where the display is on the desktop, counted from the top left of all displays.
+     * @return False to try again soon: another picture was published too recently.
+     */
+    bool publish(const std::uint8_t *bgra, int width, int height, policy::clock::time_point time, const RECT &display_rect);
+
+  private:
     policy::clock::time_point last_publish_ {};
   };
 }  // namespace platf::launch_reveal

@@ -108,6 +108,9 @@ namespace platf::steam {
   // are collapsed deterministically. If roots is empty, common OS locations
   // are searched.
   std::vector<game_t> discover(const std::vector<std::filesystem::path> &roots = {});
+  // Find one installed game in the common OS locations, without the launch
+  // metadata that discover() adds on Linux.
+  std::optional<game_t> find_installed(std::uint32_t app_id);
   // Discover installed games plus games recorded in Steam's local user
   // library/play-history metadata. This remains entirely local and does not
   // require a Steam Web API key or a public profile.

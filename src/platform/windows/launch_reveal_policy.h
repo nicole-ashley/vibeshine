@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -72,6 +73,12 @@ namespace platf::launch_reveal::policy {
   };
 
   area_t intersect(const area_t &a, const area_t &b);
+
+  /**
+   * @brief Undo the rotation of a captured display.
+   * @param turns How many quarter turns the display is rotated, 0 to 3.
+   */
+  picture_t upright(picture_t captured, int turns);
 
   /**
    * @brief Box-average a picture down to at most `maximum_width` columns.
@@ -232,11 +239,85 @@ namespace platf::launch_reveal::policy {
   constexpr std::chrono::seconds slow_anti_cheat_delay {60};
   // A message box from the game waits for an answer.
   constexpr std::chrono::seconds dialog_delay {2};
+  // A window that only looks like a message gets longer, in case it closes by itself.
+  constexpr std::chrono::seconds likely_dialog_delay {5};
+  // An application that waits for someone uses less than this: a share of one processor
+  // core, and bytes per second read, written and transferred.
+  constexpr double maximum_quiet_cpu = 0.10;
+  constexpr double maximum_quiet_bytes = 1024 * 1024;
+  constexpr std::chrono::seconds usage_interval {1};
   // Games often freeze for a moment while loading. This is on top of the 5 seconds
   // that Windows waits before it calls a window unresponsive.
   constexpr std::chrono::seconds not_responding_delay {15};
   // Short steps must not flicker past.
   constexpr std::chrono::milliseconds message_settle_time {1500};
+
+  /**
+   * @brief Since when the picture inside a window has stood still.
+   */
+  class stillness_t {
+  public:
+    /**
+     * @param picture The newest picture of the display, if any.
+     * @return Absent while the picture is unknown.
+     */
+    std::optional<clock::time_point> update(clock::time_point now, std::uintptr_t window, const area_t &area, const picture_t *picture);
+
+  private:
+    std::uintptr_t window_ {0};
+    picture_t reference_;
+    std::optional<clock::time_point> since_;
+  };
+
+  /**
+   * @brief What a process has used since it started.
+   */
+  struct usage_t {
+    std::chrono::nanoseconds cpu {0};
+    std::uint64_t bytes {0};
+  };
+
+  /**
+   * @brief Since when an application has done almost nothing.
+   */
+  class quietness_t {
+  public:
+    /**
+     * @param processes The application's processes by id.
+     */
+    void update(clock::time_point now, std::map<std::uint32_t, usage_t> processes);
+
+    [[nodiscard]] bool due(const clock::time_point now) const {
+      return !last_ || now - *last_ >= usage_interval;
+    }
+
+    [[nodiscard]] std::optional<clock::time_point> since() const {
+      return since_;
+    }
+
+    // Per second, between the last two updates.
+    [[nodiscard]] double cpu() const {
+      return cpu_;
+    }
+
+    [[nodiscard]] double bytes() const {
+      return bytes_;
+    }
+
+  private:
+    std::map<std::uint32_t, usage_t> processes_;
+    std::optional<clock::time_point> last_;
+    std::optional<clock::time_point> since_;
+    double cpu_ {0};
+    double bytes_ {0};
+  };
+
+  // Who may be waiting for the player.
+  enum class waiting_e {
+    store,
+    game,
+    windows,
+  };
 
   struct activity_t {
     clock::time_point now;
@@ -252,6 +333,12 @@ namespace platf::launch_reveal::policy {
     std::optional<clock::time_point> dialog_since {};
     // Absent while the game's window responds.
     std::optional<clock::time_point> frozen_since {};
+    // Absent while Windows shows no error of its own.
+    std::optional<clock::time_point> system_dialog_since {};
+    // A still window of the game that looks like a message: a title bar, but no way to resize or minimise it.
+    std::optional<clock::time_point> likely_dialog_since {};
+    // The game's small window stands still while the game does almost nothing.
+    std::optional<clock::time_point> idle_since {};
   };
 
   /**
@@ -268,14 +355,23 @@ namespace platf::launch_reveal::policy {
     bool update(const activity_t &activity);
 
     [[nodiscard]] message_e shown() const {
-      return shown_;
+      return shown_.first;
+    }
+
+    /**
+     * @brief Who `needs_attention` is about.
+     */
+    [[nodiscard]] waiting_e waiting() const {
+      return shown_.second;
     }
 
   private:
+    using message_and_subject_t = std::pair<message_e, waiting_e>;
+
     clock::time_point start_;
     clock::time_point candidate_since_ {start_};
-    message_e candidate_ {message_e::starting};
-    message_e shown_ {message_e::starting};
+    message_and_subject_t candidate_ {message_e::starting, waiting_e::store};
+    message_and_subject_t shown_ {candidate_};
   };
 
   /**
@@ -285,8 +381,10 @@ namespace platf::launch_reveal::policy {
    */
   std::string_view store_name(std::string_view file_name, std::string_view package_full_name);
 
+  // Some games take 20 seconds to end after their window has closed.
+  constexpr std::chrono::seconds slow_close_delay {10};
   // An application that runs on without a window may need the screen.
-  constexpr std::chrono::seconds windowless_limit {10};
+  constexpr std::chrono::seconds windowless_limit {60};
   // Launchers and messages have to stay for this long to be shown.
   constexpr std::chrono::seconds other_window_delay {1};
 
@@ -305,8 +403,10 @@ namespace platf::launch_reveal::policy {
 
     enum class result_e {
       hide,
+      slow,  // Keep hiding the screen, and say how to see it.
       other_window,
       still_running,
+      ended,
     };
 
     explicit closing_t(const clock::time_point start):
@@ -317,6 +417,7 @@ namespace platf::launch_reveal::policy {
   private:
     clock::time_point start_;
     std::optional<clock::time_point> other_window_since_;
+    std::optional<clock::time_point> ended_;
   };
 
   struct anti_cheat_t {

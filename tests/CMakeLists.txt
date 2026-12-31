@@ -1383,6 +1383,7 @@ sunshine_register_component(NAME test_component_video_capture_source TEST_SOURCE
 sunshine_register_component(NAME test_component_launch_splash TEST_SOURCE unit/test_launch_splash.cpp
     PRODUCT_SOURCES "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/launch_splash.cpp"
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/launch_splash_art.cpp"
+                    "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/launch_splash_software.cpp"
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/launch_splash_scene.cpp"
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/logging.cpp"
                     "${SUNSHINE_TEST_REPOSITORY_ROOT}/src/logging_policy.cpp"

@@ -2137,6 +2137,7 @@ namespace proc {
 #ifdef _WIN32
   void proc_t::show_launch_splash() {
     _launch_splash = 0;
+    _launch_install_dir = _app.steam_install_dir;
     launch_splash::remove();
     const bool launches_something = !_app.playnite_id.empty() || !_app.cmd.empty() || !_app.detached.empty();
     if (!launches_something || platf::dxgi::is_secure_desktop_active()) {
@@ -2152,6 +2153,21 @@ namespace proc {
     std::string steam_hero;
     std::uint32_t steam_app_id = 0;
     std::from_chars(_app.steam_id.data(), _app.steam_id.data() + _app.steam_id.size(), steam_app_id);
+    if (steam_app_id == 0 && _app.playnite_id.empty()) {
+      // An application that was added by hand can start a Steam game too.
+      steam_app_id = launch_splash::steam_app_id(_app.cmd);
+      for (auto command = _app.detached.begin(); steam_app_id == 0 && command != _app.detached.end(); ++command) {
+        steam_app_id = launch_splash::steam_app_id(*command);
+      }
+      try {
+        if (const auto game = platf::steam::find_installed(steam_app_id)) {
+          platf::steam::artwork::cache_hero(*game, platf::appdata());
+          _launch_install_dir = platf::dxgi::wide_to_utf8(game->install_dir.wstring());
+        }
+      } catch (const std::exception &e) {
+        BOOST_LOG(warning) << "Launch splash: could not look up Steam game " << steam_app_id << ": " << e.what();
+      }
+    }
     if (steam_app_id != 0) {
       const auto hero = platf::steam::artwork::hero_cache_path(platf::appdata(), steam_app_id);
       std::error_code ec;
@@ -2270,7 +2286,7 @@ namespace proc {
     // Playnite-backed apps: invoke via Playnite and treat as placebo (lifetime managed via Playnite status)
 #ifdef _WIN32
     if (_launch_splash != 0) {
-      platf::launch_reveal::begin({_launch_splash, _app.name, _app.playnite_id, _app.steam_install_dir, _app.launch_splash_any_window});
+      platf::launch_reveal::begin({_launch_splash, _app.name, _app.playnite_id, _launch_install_dir, _app.launch_splash_any_window});
     }
     if (!_app.playnite_id.empty() && _app.cmd.empty()) {
       // Auto-update Playnite plugin if an update is available

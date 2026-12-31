@@ -150,6 +150,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/launch_splash_input.h"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_scene.h"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_scene.cpp"
+        "${CMAKE_SOURCE_DIR}/src/launch_splash_software.h"
+        "${CMAKE_SOURCE_DIR}/src/launch_splash_software.cpp"
         "${CMAKE_SOURCE_DIR}/src/input.h"
         "${CMAKE_SOURCE_DIR}/src/input_validation_policy.cpp"
         "${CMAKE_SOURCE_DIR}/src/input_validation_policy.h"

@@ -578,7 +578,7 @@ namespace platf::dxgi {
 #else
       (void) peak_expand;
 #endif
-      auto *result = splash_renderer.draw(device.get(), device_ctx.get(), launch_splash_vs_hlsl.get(), launch_splash_ps_hlsl.get(), frame, captured, surface, white);
+      auto *result = splash_renderer.draw(device.get(), device_ctx.get(), launch_splash_vs_hlsl.get(), launch_splash_ps_hlsl.get(), frame, captured, surface, display_turns(), white);
       if (result) {
         ::launch_splash::mark_drawn();
         splash_visible = true;
@@ -590,26 +590,30 @@ namespace platf::dxgi {
      * @brief The size of the picture that the encoder normally receives.
      */
     platf::launch_splash_renderer::renderer_t::surface_t empty_splash_surface() const {
+      auto width = static_cast<UINT>(display ? display->width : detached_display_width);
+      auto height = static_cast<UINT>(display ? display->height : detached_display_height);
+      if (display_turns() % 2 != 0) {
+        std::swap(width, height);
+      }
       return {
-        static_cast<UINT>(display ? display->width : detached_display_width),
-        static_cast<UINT>(display ? display->height : detached_display_height),
+        width,
+        height,
         output_is_hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM
       };
     }
 
     // A rotated display's captured picture is turned, unlike the splash and desktop coordinates.
-    bool display_is_upright() const {
-      const auto rotation = display ? display->display_rotation : detached_display_rotation;
-      return rotation == DXGI_MODE_ROTATION_UNSPECIFIED || rotation == DXGI_MODE_ROTATION_IDENTITY;
+    int display_turns() const {
+      return platf::launch_splash_renderer::display_turns(display ? display->display_rotation : detached_display_rotation);
     }
 
     bool splash_animating() const {
-      return splash_visible || (display_is_upright() && ::launch_splash::current());
+      return splash_visible || ::launch_splash::current();
     }
 
     void publish_to_reveal() {
       if (display) {
-        reveal_tap.publish(device_ctx.get(), {display->offset_x, display->offset_y, display->offset_x + display->width, display->offset_y + display->height});
+        reveal_tap.publish(device_ctx.get(), {display->offset_x, display->offset_y, display->offset_x + display->width, display->offset_y + display->height}, display_turns());
       }
     }
 
@@ -619,7 +623,7 @@ namespace platf::dxgi {
     int redraw_splash(platf::converted_frame_t &converted) {
       converted = {};
       publish_to_reveal();
-      const auto frame = display_is_upright() ? ::launch_splash::current() : std::nullopt;
+      const auto frame = ::launch_splash::current();
       auto *input = splash_renderer.remembered();
       auto surface = input ? splash_renderer.remembered_surface() : empty_splash_surface();
       const auto conversion = input ? splash_input : splash_input_t {};
@@ -657,7 +661,6 @@ namespace platf::dxgi {
      */
     int convert(platf::img_t &img_base, platf::converted_frame_t &converted, bool splash_allowed) {
       converted = {};
-      splash_allowed = splash_allowed && display_is_upright();
       auto splash_frame = splash_allowed ? ::launch_splash::current() : std::nullopt;
       if (!splash_frame && splash_visible) {
         end_splash();
@@ -3451,5 +3454,13 @@ namespace platf::dxgi {
 #undef compile_pixel_shader_helper
 
     return 0;
+  }
+
+  ID3DBlob *launch_splash_vertex_shader() {
+    return launch_splash_vs_hlsl.get();
+  }
+
+  ID3DBlob *launch_splash_pixel_shader() {
+    return launch_splash_ps_hlsl.get();
   }
 }  // namespace platf::dxgi

@@ -59,6 +59,26 @@ namespace platf::launch_reveal::policy {
     return {std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right), std::min(a.bottom, b.bottom)};
   }
 
+  picture_t upright(picture_t captured, const int turns) {
+    if (turns == 0 || !captured.valid()) {
+      return captured;
+    }
+    const bool sideways = turns % 2 != 0;
+    picture_t result;
+    result.width = sideways ? captured.height : captured.width;
+    result.height = sideways ? captured.width : captured.height;
+    result.rgb.resize(captured.rgb.size());
+    auto *out = result.rgb.data();
+    for (int y = 0; y < result.height; ++y) {
+      for (int x = 0; x < result.width; ++x, out += 3) {
+        const int from_x = turns == 1 ? y : turns == 2 ? captured.width - 1 - x : captured.width - 1 - y;
+        const int from_y = turns == 1 ? captured.height - 1 - x : turns == 2 ? captured.height - 1 - y : x;
+        std::copy_n(at(captured, from_x, from_y), 3, out);
+      }
+    }
+    return result;
+  }
+
   picture_t shrink(const picture_t &source, const int maximum_width) {
     if (!source.valid() || maximum_width <= 0 || source.width <= maximum_width) {
       return source;
@@ -256,14 +276,67 @@ namespace platf::launch_reveal::policy {
     return result_e::waiting;
   }
 
+  std::optional<clock::time_point> stillness_t::update(const clock::time_point now, const std::uintptr_t window, const area_t &area, const picture_t *picture) {
+    if (!picture || !picture->valid()) {
+      since_.reset();
+      return since_;
+    }
+    // Always compared with the first still picture, so that slow changes count too.
+    if (!since_ || window != window_ || changed_share(reference_, *picture, area).value_or(1) > 0) {
+      window_ = window;
+      reference_ = *picture;
+      since_ = now;
+    }
+    return since_;
+  }
+
+  void quietness_t::update(const clock::time_point now, std::map<std::uint32_t, usage_t> processes) {
+    if (!last_ || now <= *last_) {
+      last_ = now;
+      processes_ = std::move(processes);
+      return;
+    }
+    const auto seconds = std::chrono::duration<double>(now - *last_).count();
+    cpu_ = 0;
+    bytes_ = 0;
+    bool opened = false;
+    for (const auto &[id, usage] : processes) {
+      const auto before = processes_.find(id);
+      if (before == processes_.end() || usage.cpu < before->second.cpu || usage.bytes < before->second.bytes) {
+        opened = true;  // Process ids are used again.
+        continue;
+      }
+      cpu_ += std::chrono::duration<double>(usage.cpu - before->second.cpu).count() / seconds;
+      bytes_ += static_cast<double>(usage.bytes - before->second.bytes) / seconds;
+    }
+    if (processes.empty() || opened || cpu_ > maximum_quiet_cpu || bytes_ > maximum_quiet_bytes) {
+      since_.reset();
+    } else if (!since_) {
+      since_ = last_;
+    }
+    last_ = now;
+    processes_ = std::move(processes);
+  }
+
   bool message_t::update(const activity_t &activity) {
+    const auto lasts = [&](const std::optional<clock::time_point> &since, const clock::duration delay) {
+      return since && activity.now - *since >= delay;
+    };
     auto next = message_e::starting;
-    if (activity.frozen_since && activity.now - *activity.frozen_since >= not_responding_delay) {
+    auto waiting = waiting_e::store;
+    if (lasts(activity.frozen_since, not_responding_delay)) {
       next = message_e::not_responding;
-    } else if (activity.dialog_since && activity.now - *activity.dialog_since >= dialog_delay) {
+    } else if (lasts(activity.dialog_since, dialog_delay)) {
       next = message_e::needs_attention;
-    } else if (!activity.game_window && activity.store_idle_since && activity.now - *activity.store_idle_since >= attention_delay) {
+      waiting = waiting_e::game;
+    } else if (lasts(activity.system_dialog_since, dialog_delay)) {
       next = message_e::needs_attention;
+      waiting = waiting_e::windows;
+    } else if (!activity.game_window && lasts(activity.store_idle_since, attention_delay)) {
+      next = message_e::needs_attention;
+    } else if (!activity.anti_cheat && !activity.frozen_since && (lasts(activity.likely_dialog_since, likely_dialog_delay) || lasts(activity.idle_since, attention_delay))) {
+      next = message_e::needs_attention;
+      waiting = waiting_e::game;
     } else if (activity.anti_cheat && activity.now - activity.game_window_since.value_or(start_) < slow_anti_cheat_delay) {
       next = message_e::starting_anti_cheat;
     } else if (activity.now - activity.game_window_since.value_or(start_) >= taking_longer_delay) {
@@ -274,8 +347,8 @@ namespace platf::launch_reveal::policy {
     } else if (activity.store_idle_since) {
       next = message_e::waiting_for_store;
     }
-    if (next != candidate_) {
-      candidate_ = next;
+    if (candidate_ != std::pair(next, waiting)) {
+      candidate_ = {next, waiting};
       candidate_since_ = activity.now;
     }
     if (candidate_ == shown_ || activity.now - candidate_since_ < message_settle_time) {
@@ -293,10 +366,17 @@ namespace platf::launch_reveal::policy {
     } else if (observation.now - *other_window_since_ >= other_window_delay) {
       return result_e::other_window;
     }
-    if (observation.running && !observation.full_screen_window && observation.now - start_ >= windowless_limit) {
-      return result_e::still_running;
+    if (observation.running || observation.full_screen_window) {
+      ended_.reset();
+    } else if (!ended_) {
+      ended_ = observation.now;
+    } else if (observation.now - *ended_ >= launch_splash::closing_limit) {
+      return result_e::ended;
     }
-    return result_e::hide;
+    if (!observation.running || observation.full_screen_window || observation.now - start_ < slow_close_delay) {
+      return result_e::hide;
+    }
+    return observation.now - start_ < windowless_limit ? result_e::slow : result_e::still_running;
   }
 
   std::string_view store_name(const std::string_view file_name, const std::string_view package_full_name) {
