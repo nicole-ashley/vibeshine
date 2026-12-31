@@ -249,6 +249,16 @@ TEST(SteamProcessTracker, UsesAvailableRecordsFromAnIncompleteProcSnapshot) {
   EXPECT_TRUE(result.tree.processes.contains(62));
 }
 
+TEST(SteamProcessTracker, ComparesUntrustedDirectoriesAsText) {
+  const auto associated = [](const char *exe) {
+    return lifecycle::associate({}, snapshot({process(50, 1, exe)}), "D:/Games/Example", {.compare_as_text = true}).associated();
+  };
+  EXPECT_TRUE(associated("d:\\games\\example\\bin\\Game.exe"));
+  EXPECT_FALSE(associated("D:\\Games\\Example 2\\Game.exe"));
+  EXPECT_FALSE(associated("D:\\Games\\Game.exe"));
+  EXPECT_FALSE(associated("Game.exe"));
+}
+
 TEST(SteamProcessTracker, RemembersAssociationAfterTheGameExits) {
   class fake_provider final : public lifecycle::process_snapshot_provider {
   public:
@@ -268,6 +278,11 @@ TEST(SteamProcessTracker, RemembersAssociationAfterTheGameExits) {
 
   EXPECT_FALSE(tracker.finish(snapshot({})).associated());
   EXPECT_TRUE(tracker.tree().empty());
+  EXPECT_TRUE(tracker.has_associated());
+
+  tracker.forget_association();
+  EXPECT_FALSE(tracker.has_associated());
+  EXPECT_TRUE(tracker.finish(snapshot({process(62, 1, "/games/example/game")})).associated());
   EXPECT_TRUE(tracker.has_associated());
 
   ASSERT_TRUE(tracker.begin("/games/example"));

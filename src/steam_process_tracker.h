@@ -75,6 +75,9 @@ namespace platf::steam::lifecycle {
   // useful when a launcher uses a wrapper with a non-Steam executable name.
   struct association_options {
     std::vector<process_id_t> protected_steam_roots;
+    // Compare install_dir with programs as text and never look it up on disk,
+    // for a directory that any program of the user could have chosen.
+    bool compare_as_text = false;
   };
 
   // Pure policy: compare the post-launch snapshot with the pre-launch
@@ -119,6 +122,7 @@ namespace platf::steam::lifecycle {
     const tracked_tree &tree() const { return tree_; }
     // Whether a process tree was found since begin(), even if it has exited.
     bool has_associated() const { return has_associated_; }
+    void forget_association() { has_associated_ = false; }
     void clear();
 
   private:

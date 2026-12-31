@@ -104,8 +104,24 @@ namespace {
     return false;
   }
 
+  bool text_is_within(const std::filesystem::path &path, const std::filesystem::path &directory) {
+    const auto text = [](const std::filesystem::path &value) {
+      auto result = value.generic_u8string();
+      std::transform(result.begin(), result.end(), result.begin(), [](char8_t c) {
+        return c == u8'\\' ? u8'/' : c >= u8'A' && c <= u8'Z' ? static_cast<char8_t>(c + (u8'a' - u8'A')) : c;
+      });
+      return result;
+    };
+    const auto root = text(directory);
+    return !root.empty() && text(path).starts_with(root + u8'/');
+  }
+
   bool direct_install_evidence(const process_info &process,
-                               const std::filesystem::path &install_dir) {
+                               const std::filesystem::path &install_dir,
+                               const association_options &options) {
+    if (options.compare_as_text) {
+      return text_is_within(process.executable, install_dir);
+    }
     return path_is_within(process.executable, install_dir) ||
            path_is_within(process.cwd, install_dir) ||
            command_line_contains_install(process, install_dir);
@@ -382,7 +398,7 @@ association_result associate(const process_snapshot &baseline,
                              const std::filesystem::path &install_dir,
                              const association_options &options) {
   association_result result;
-  result.tree.install_dir = normalize(install_dir);
+  result.tree.install_dir = options.compare_as_text ? install_dir : normalize(install_dir);
   if (result.tree.install_dir.empty()) {
     result.reason = "process snapshot or install directory is unavailable";
     return result;
@@ -405,8 +421,8 @@ association_result associate(const process_snapshot &baseline,
   std::set<process_id_t> selected;
   for (const auto &[pid, process] : fresh) {
     if (!is_protected_steam_process(process, options) &&
-        (direct_install_evidence(process, result.tree.install_dir) ||
-         (looks_like_compatibility_runtime(process) &&
+        (direct_install_evidence(process, result.tree.install_dir, options) ||
+         (!options.compare_as_text && looks_like_compatibility_runtime(process) &&
           command_line_contains_install(process, result.tree.install_dir)))) {
       selected.insert(pid);
     }

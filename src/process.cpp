@@ -930,6 +930,13 @@ namespace proc {
       return selection;
     }
 #endif
+
+    // The catalog ID of a non-Steam shortcut, or zero for any other application.
+    std::uint32_t steam_shortcut_id(const ctx_t &app) {
+      std::uint32_t id = 0;
+      std::from_chars(app.steam_id.data(), app.steam_id.data() + app.steam_id.size(), id);
+      return platf::steam::is_shortcut(id) ? id : 0;
+    }
   }  // namespace
 
 #ifdef _WIN32
@@ -2477,10 +2484,19 @@ namespace proc {
       // the game can be owned independently of that launcher process.
       const auto provider_id = !_app.steam_id.empty() ? _app.steam_id : _app.lutris_id;
       const auto provider_name = !_app.steam_id.empty() ? "Steam" : "Lutris";
-      const auto provider_directory = !_app.steam_install_dir.empty() ? _app.steam_install_dir : _app.lutris_directory;
+      std::filesystem::path provider_directory = !_app.steam_install_dir.empty() ? _app.steam_install_dir : _app.lutris_directory;
+      platf::steam::lifecycle::association_options tracking_options;
+      if (provider_directory.empty() && steam_shortcut_id(_app) != 0) {
+        try {
+          provider_directory = platf::steam::shortcut_program(steam_shortcut_id(_app)).parent_path();
+          tracking_options.compare_as_text = true;
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Could not look up Steam shortcut " << _app.steam_id << ": " << e.what();
+        }
+      }
       if (!provider_id.empty() && !provider_directory.empty()) {
         _steam_tracker.clear();
-        _steam_tracking_active = _steam_tracker.begin(provider_directory);
+        _steam_tracking_active = _steam_tracker.begin(provider_directory, tracking_options);
         _steam_tracking_associated = false;
         _steam_tracking_deadline = std::chrono::steady_clock::now() + 15s;
         _steam_last_tracking_poll = {};
@@ -2490,7 +2506,7 @@ namespace proc {
         } else {
           BOOST_LOG(debug) << provider_name << " app " << provider_id
                            << " process baseline captured for install directory ["
-                           << provider_directory << "]";
+                           << provider_directory.generic_string() << "]";
         }
       }
       BOOST_LOG(info) << "Executing: ["sv << _app.cmd << "] in ["sv << working_dir << ']';
@@ -2671,6 +2687,11 @@ namespace proc {
           // tree has exited. Keep polling briefly: a game's own launcher can
           // exit just before the game starts.
           _steam_tracking_associated = false;
+          if (steam_shortcut_id(_app) != 0 && now - _app_launch_time < 15s) {
+            // The program of a shortcut can hand the game over to one that
+            // already runs, such as a store. Its exit then says nothing.
+            _steam_tracker.forget_association();
+          }
           _steam_tracking_deadline = std::max(_steam_tracking_deadline, now + 3s);
         }
       }
