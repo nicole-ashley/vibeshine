@@ -612,12 +612,12 @@ namespace platf::launch_reveal {
           if (message_.shown() == policy::message_e::starting_anti_cheat) {
             subject = anti_cheat_;
           } else if (message_.waiting() == policy::waiting_e::game) {
-            subject = target_.name;
+            subject = {};
           } else if (message_.waiting() == policy::waiting_e::windows) {
             subject = "Windows";
           }
           if (message_.shown() == policy::message_e::needs_attention) {
-            log(std::format("{} may need attention", subject));
+            log(std::format("{} may need attention", subject.empty() ? std::string_view(target_.name) : subject));
           }
           ::launch_splash::set_message(target_.launch, message_.shown(), subject);
         }

@@ -65,7 +65,7 @@ namespace {
     const auto first = splash.frame(start + 60s);
     EXPECT_FLOAT_EQ(first->opacity, 1.0f);
     EXPECT_FLOAT_EQ(first->brightness, 0.0f);
-    EXPECT_EQ(first->message, "Closing Game…");
+    EXPECT_EQ(first->message, "Closing, just a moment…");
     splash.mark_drawn(start + 60s);
     EXPECT_FLOAT_EQ(splash.frame(start + 61s)->brightness, 1.0f);
     EXPECT_TRUE(splash.showing(start + 60s + closing_limit));
@@ -134,10 +134,10 @@ namespace {
     EXPECT_FALSE(splash.press(start + 2s));
   }
 
-  TEST(LaunchSplash, MessagesNameTheGameAndOfferAPressOnlyWhenItHelps) {
+  TEST(LaunchSplash, MessagesOfferAPressOnlyWhenItHelps) {
     const auto start = clock::now();
     auto splash = drawn_splash(start);
-    EXPECT_EQ(splash.frame(start)->message, "Starting Game…");
+    EXPECT_EQ(splash.frame(start)->message, "Launching, just a moment…");
     EXPECT_TRUE(splash.frame(start)->hint.empty());
     splash.set_message(message_e::needs_attention, "Xbox");
     EXPECT_EQ(splash.frame(start)->message, "Xbox may need your attention");
@@ -145,8 +145,9 @@ namespace {
   }
 
   TEST(LaunchSplash, NamesAreNotTreatedAsPlaceholders) {
-    EXPECT_EQ(texts_t {}.format(message_e::starting, "{game} {store}", "Xbox"), "Starting {game} {store}…");
-    EXPECT_EQ(texts_t {}.format(message_e::starting_anti_cheat, "Game", "BattlEye"), "Starting BattlEye…");
+    EXPECT_EQ(texts_t {}.format(message_e::waiting_for_store, "{store}"), "Waiting for {store}…");
+    EXPECT_EQ(texts_t {}.format(message_e::starting_anti_cheat, "BattlEye"), "Waiting for BattlEye…");
+    EXPECT_EQ(texts_t {}.format(message_e::needs_attention, ""), "Something may need your attention");
   }
 
   TEST(LaunchSplash, SwallowsAWholePressEvenWhenTheSplashEndsInBetween) {
@@ -235,9 +236,9 @@ namespace {
   TEST(LaunchSplashScene, MissingTranslationsStayEnglish) {
     const auto directory = std::filesystem::temp_directory_path() / "launch-splash-locale-test";
     std::filesystem::create_directories(directory);
-    std::ofstream(directory / "xx.json") << R"({"launch_splash": {"starting": "Go {game}", "loading": 4}})";
+    std::ofstream(directory / "xx.json") << R"({"launch_splash": {"starting": "Go", "loading": 4}})";
     std::ofstream(directory / "yy.json") << "not json";
-    EXPECT_EQ(load_texts(directory, "xx").starting, "Go {game}");
+    EXPECT_EQ(load_texts(directory, "xx").starting, "Go");
     EXPECT_EQ(load_texts(directory, "xx").loading, texts_t {}.loading);
     EXPECT_EQ(load_texts(directory, "yy").starting, texts_t {}.starting);
     EXPECT_EQ(load_texts(directory, "zz").starting, texts_t {}.starting);

@@ -55,19 +55,23 @@ namespace launch_splash {
   bool offers_reveal(message_e message);
 
   /**
-   * @brief Translated sentences. `{game}` and `{store}` are replaced.
+   * @brief Translated sentences. `{store}` is replaced. The picture already names the application.
    */
   struct texts_t {
-    std::string starting {"Starting {game}…"};
+    std::string starting {"Launching, just a moment…"};
     std::string waiting_for_store {"Waiting for {store}…"};
-    std::string loading {"{game} is loading…"};
+    std::string loading {"Loading, please wait…"};
     std::string needs_attention {"{store} may need your attention"};
-    std::string taking_longer {"This is taking longer than usual"};
-    std::string not_responding {"{game} isn't responding"};
-    std::string closing {"Closing {game}…"};
+    std::string something_needs_attention {"Something may need your attention"};
+    std::string taking_longer {"This is taking a while…"};
+    std::string not_responding {"Something may have gone wrong"};
+    std::string closing {"Closing, just a moment…"};
     std::string press_any_button {"Press any button to show the screen"};
 
-    [[nodiscard]] std::string format(message_e message, std::string_view game, std::string_view store) const;
+    /**
+     * @param store The store, anti-cheat program or system that the message is about, or an empty string for the application.
+     */
+    [[nodiscard]] std::string format(message_e message, std::string_view store) const;
   };
 
   struct scene_t {

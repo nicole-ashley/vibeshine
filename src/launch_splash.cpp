@@ -37,17 +37,16 @@ namespace launch_splash {
     return message == message_e::needs_attention || message == message_e::taking_longer || message == message_e::not_responding;
   }
 
-  std::string texts_t::format(const message_e message, const std::string_view game, const std::string_view store) const {
+  std::string texts_t::format(const message_e message, const std::string_view store) const {
     const auto &text = [&]() -> const std::string & {
       switch (message) {
         case message_e::waiting_for_store:
-          return waiting_for_store;
         case message_e::starting_anti_cheat:
-          return starting;
+          return waiting_for_store;
         case message_e::loading:
           return loading;
         case message_e::needs_attention:
-          return needs_attention;
+          return store.empty() ? something_needs_attention : needs_attention;
         case message_e::taking_longer:
           return taking_longer;
         case message_e::not_responding:
@@ -59,8 +58,7 @@ namespace launch_splash {
       }
       return starting;
     }();
-    // "Starting {game}…" also names an anti-cheat program.
-    return replaced(replaced(text, "{store}", store), "{game}", message == message_e::starting_anti_cheat ? store : game);
+    return replaced(text, "{store}", store);
   }
 
   splash_t::splash_t(const std::uint64_t launch, scene_t scene, const clock::time_point now):
@@ -111,7 +109,7 @@ namespace launch_splash {
     frame_t frame;
     frame.launch = launch_;
     frame.scene = scene_;
-    frame.message = scene_->texts.format(message_, scene_->game, store_);
+    frame.message = scene_->texts.format(message_, store_);
     if (offers_reveal(message_)) {
       frame.hint = scene_->texts.press_any_button;
     }

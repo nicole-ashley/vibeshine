@@ -71,11 +71,12 @@ namespace launch_splash {
 
   texts_t load_texts(const std::filesystem::path &locale_directory, const std::string &locale) {
     texts_t texts;
-    const std::array<std::pair<const char *, std::string *>, 8> entries {{
+    const std::array<std::pair<const char *, std::string *>, 9> entries {{
       {"starting", &texts.starting},
       {"waiting_for_store", &texts.waiting_for_store},
       {"loading", &texts.loading},
       {"needs_attention", &texts.needs_attention},
+      {"something_needs_attention", &texts.something_needs_attention},
       {"taking_longer", &texts.taking_longer},
       {"not_responding", &texts.not_responding},
       {"closing", &texts.closing},
