@@ -53,6 +53,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_ccache:
+        description: Reuse compiled files from earlier builds
+        required: false
+        type: boolean
+        default: false
       release_artifact_retention_days:
         required: false
         type: number
@@ -528,6 +533,7 @@ jobs:
             mingw-w64-${{ matrix.toolchain }}-opus
             mingw-w64-${{ matrix.toolchain }}-sqlite3
             mingw-w64-${{ matrix.toolchain }}-tools
+            ${{ inputs.use_ccache && format('mingw-w64-{0}-ccache', matrix.toolchain) || '' }}
 
       - name: Setup dotnet  # needed for wix
         uses: actions/setup-dotnet@baa11fbfe1d6520db94683bd5c7a3818018e4309  # v5.1.0
@@ -701,7 +707,17 @@ jobs:
             Remove-Item Env:DAILY_GAMEPAD_PFX_BASE64, Env:DAILY_GAMEPAD_PFX_PASSWORD -ErrorAction SilentlyContinue
           }
 
+      - name: Restore compiler cache
+        if: inputs.use_ccache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ccache-windows-${{ matrix.toolchain }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ccache-windows-${{ matrix.toolchain }}-
+
       - name: Build Windows
+        id: build-windows
         shell: msys2 {0}
         env:
           # MSYSTEM is a built-in environment variable of MSYS2.
@@ -714,6 +730,7 @@ jobs:
           BUILD_CHANNEL: ${{ inputs.daily_unsigned && 'nightly' || inputs.release_channel }}
           STABLE_ANCHOR_TAG: ${{ inputs.stable_anchor_tag }}
           STABLE_ANCHOR_COMMIT: ${{ inputs.stable_anchor_commit }}
+          USE_CCACHE: ${{ inputs.use_ccache }}
         run: |
           echo "Using BUILD_VERSION=${BUILD_VERSION}"
 
@@ -757,6 +774,15 @@ jobs:
             echo "Using pinned TrueHDR runtime: ${SUNSHINE_TRUEHDR_RUNTIME_DIR}"
           fi
 
+          ccache_arg=()
+          if [[ "${USE_CCACHE}" == "true" ]]; then
+            export CCACHE_DIR="$(cygpath -m "${RUNNER_TEMP}")/ccache"
+            export CCACHE_COMPILERCHECK=content
+            export CCACHE_MAXSIZE=2G
+            ccache --zero-stats
+            ccache_arg=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+          fi
+
           mkdir -p build
           # Test targets are opt-in for CI builds.
           cmake \
@@ -786,12 +812,23 @@ jobs:
             -DSUNSHINE_PUBLISHER_NAME="${GITHUB_REPOSITORY_OWNER}" \
             -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/Nonary/vibeshine" \
             -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/Nonary/vibeshine/issues" \
+            "${ccache_arg[@]}" \
             "${vdd_prebuilt_arg[@]}" \
             "${vhf_gamepad_package_arg[@]}" \
             "${truehdr_runtime_arg[@]}"
           echo "::add-matcher::.github/matchers/gcc.json"
           cmake --build build --target all --parallel "$CMAKE_BUILD_PARALLEL_LEVEL"
           echo "::remove-matcher owner=gcc::"
+          if [[ "${USE_CCACHE}" == "true" ]]; then
+            ccache --show-stats
+          fi
+
+      - name: Save compiler cache
+        if: always() && inputs.use_ccache && steps.build-windows.outcome != 'skipped'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+        with:
+          path: ${{ runner.temp }}\ccache
+          key: ccache-windows-${{ matrix.toolchain }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Execute Windows tests
         if: inputs.build_tests
