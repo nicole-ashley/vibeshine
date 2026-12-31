@@ -8,6 +8,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -380,6 +381,45 @@ namespace platf::launch_reveal::policy {
    * @param package_full_name The program's package, or an empty string.
    */
   std::string_view store_name(std::string_view file_name, std::string_view package_full_name);
+
+  struct app_window_t {
+    double coverage {0.0};
+    bool covered {false};  // Another program's window is in front of it.
+  };
+
+  /**
+   * @brief Pick the application's window whose closing would leave the desktop on screen.
+   * @param windows The application's windows on the streamed display, front to back.
+   * @param was_full_screen Whether the application has filled the display since it started.
+   * @return Its index, or `std::nullopt` when there is none, or when closing one would leave another.
+   */
+  std::optional<std::size_t> window_to_watch(const std::vector<app_window_t> &windows, bool was_full_screen);
+
+  // How long a new full-screen window may stay unexplained before it counts as the application.
+  constexpr std::chrono::seconds unidentified_delay {3};
+
+  struct unknown_window_t {
+    double coverage {0.0};
+    bool covered {false};  // Another program's window is in front of it.
+    bool eligible {false};  // It takes input, and its program can be an application.
+    clock::time_point first_seen;
+  };
+
+  /**
+   * @brief Whether a program can be what was launched, when nothing says which one is.
+   *
+   * Launchers and overlays fill the screen too.
+   * @param store What `store_name` says about the program.
+   */
+  bool can_be_application(std::string_view file_name, std::string_view store);
+
+  /**
+   * @brief Guess which window belongs to the application, when none is known to.
+   * @param windows Windows on the streamed display that do not belong to it, front to back.
+   * @param start When the application was launched.
+   * @return Its index, or `std::nullopt` when there is none yet.
+   */
+  std::optional<std::size_t> window_to_adopt(const std::vector<unknown_window_t> &windows, clock::time_point start, clock::time_point now);
 
   // Some games take 20 seconds to end after their window has closed.
   constexpr std::chrono::seconds slow_close_delay {10};

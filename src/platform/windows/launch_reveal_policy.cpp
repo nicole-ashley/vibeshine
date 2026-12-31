@@ -358,6 +358,49 @@ namespace platf::launch_reveal::policy {
     return true;
   }
 
+  std::optional<std::size_t> window_to_watch(const std::vector<app_window_t> &windows, const bool was_full_screen) {
+    const auto full_screen = std::ranges::find_if(windows, [](const app_window_t &window) {
+      return window.coverage >= fullscreen_coverage;
+    });
+    if (full_screen != windows.end()) {
+      return full_screen->covered ? std::nullopt : std::optional<std::size_t>(full_screen - windows.begin());
+    }
+    if (!was_full_screen) {
+      return std::nullopt;
+    }
+    // Back in its launcher, for example.
+    const auto large = [](const app_window_t &window) {
+      return window.coverage >= minimum_window_coverage;
+    };
+    if (std::ranges::count_if(windows, large) != 1) {
+      return std::nullopt;
+    }
+    const auto window = std::ranges::find_if(windows, large);
+    // Whoever has something else in front is using that.
+    return window->covered ? std::nullopt : std::optional<std::size_t>(window - windows.begin());
+  }
+
+  bool can_be_application(const std::string_view file_name, const std::string_view store) {
+    constexpr std::array<std::string_view, 6> others {{
+      "Playnite.DesktopApp.exe",
+      "Playnite.FullscreenApp.exe",
+      "GameBar.exe",
+      "LosslessScaling.exe",
+      "NVIDIA Overlay.exe",
+      "RTSS.exe",
+    }};
+    return !file_name.empty() && store.empty() && std::ranges::none_of(others, [&](const std::string_view other) {
+      return equal_ignoring_case(file_name, other);
+    });
+  }
+
+  std::optional<std::size_t> window_to_adopt(const std::vector<unknown_window_t> &windows, const clock::time_point start, const clock::time_point now) {
+    const auto found = std::ranges::find_if(windows, [&](const unknown_window_t &window) {
+      return window.eligible && !window.covered && window.coverage >= fullscreen_coverage && window.first_seen > start && now - window.first_seen >= unidentified_delay;
+    });
+    return found == windows.end() ? std::nullopt : std::optional<std::size_t>(found - windows.begin());
+  }
+
   closing_t::result_e closing_t::update(const observation_t &observation) {
     if (!observation.other_window) {
       other_window_since_.reset();

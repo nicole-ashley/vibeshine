@@ -193,6 +193,12 @@ namespace platf::launch_reveal {
       return (style & WS_CAPTION) == WS_CAPTION && (style & WS_SYSMENU) != 0 && (style & (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) == 0;
     }
 
+    bool is_part_of_windows(const std::string &exe) {
+      std::array<wchar_t, MAX_PATH> windows {};
+      const auto length = GetSystemWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size()));
+      return length > 0 && length < windows.size() && foreground_app::path_is_under_directory(exe, utf_utils::to_utf8(windows.data()));
+    }
+
     // Such as a missing DLL, a crash or a blocked program.
     bool is_system_error(const window_t &window) {
       if (!window.process.matched_by.empty()) {
@@ -201,10 +207,7 @@ namespace platf::launch_reveal {
       if (_stricmp(file_name(window.process.exe).c_str(), "WerFault.exe") == 0) {
         return true;
       }
-      std::array<wchar_t, MAX_PATH> windows {};
-      const auto length = GetSystemWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size()));
-      return window.window_class == "#32770" && length > 0 && length < windows.size() &&
-             foreground_app::path_is_under_directory(window.process.exe, utf_utils::to_utf8(windows.data()));
+      return window.window_class == "#32770" && is_part_of_windows(window.process.exe);
     }
 
     std::optional<policy::usage_t> read_usage(const DWORD pid) {
@@ -323,25 +326,38 @@ namespace platf::launch_reveal {
       }
 
       /**
-       * @brief Pick the window whose closing would show the desktop: one that fills the streamed display.
+       * @brief Watch the window whose closing would leave the desktop on screen.
        */
       void find_window_to_watch() {
         last_scan_ = now_;
         refresh_game();
-        const auto windows = enumerate({});
-        const auto game = std::ranges::find_if(windows, [&](const window_t &window) {
-          return !window.process.matched_by.empty() && window.area.size() >= policy::fullscreen_coverage && on_streamed_display(window.handle);
-        });
-        const bool in_front = game != windows.end() && std::none_of(windows.begin(), game, [&](const window_t &above) {
-          return !above.passive && above.process.matched_by.empty() && policy::intersect(above.area, game->area).size() > policy::maximum_covered;
-        });
-        if (!in_front) {
+        auto windows = enumerate({});
+        // The splash may have gone before the application opened.
+        if (!was_full_screen_ && now_ - start_ < policy::loading_timeout) {
+          remember_windows(windows);
+          if (adopt_unknown_window(windows)) {
+            windows = enumerate({});
+          }
+        }
+        std::vector<policy::app_window_t> app_windows;
+        std::vector<const window_t *> matches;
+        for (auto window = windows.begin(); window != windows.end(); ++window) {
+          if (window->process.matched_by.empty() || !on_streamed_display(window->handle)) {
+            continue;
+          }
+          app_windows.push_back({window->area.size(), is_covered(windows, window)});
+          matches.push_back(&*window);
+        }
+        const auto index = policy::window_to_watch(app_windows, was_full_screen_);
+        if (!index) {
           // It may have closed just now.
           if (!cover_if_closed()) {
             g_game_window = nullptr;
           }
           return;
         }
+        const auto *game = matches[*index];
+        was_full_screen_ |= game->area.size() >= policy::fullscreen_coverage;
         if (g_game_window.load() == game->handle) {
           return;
         }
@@ -353,6 +369,40 @@ namespace platf::launch_reveal {
         g_game_launch = target_.launch;
         g_game_window = game->handle;
         log(std::format("watching for {} to close", file_name(game->process.exe)));
+      }
+
+      static bool is_covered(const std::vector<window_t> &windows, const std::vector<window_t>::const_iterator window) {
+        return std::any_of(windows.begin(), window, [&](const window_t &above) {
+          return !above.passive && above.process.matched_by.empty() && policy::intersect(above.area, window->area).size() > policy::maximum_covered;
+        });
+      }
+
+      /**
+       * @brief Without any window of the application, take a new one that fills the screen.
+       * @return Whether it did.
+       */
+      bool adopt_unknown_window(const std::vector<window_t> &windows) {
+        if (!adopted_exe_.empty() || std::ranges::any_of(windows, [](const window_t &window) {
+              return !window.process.matched_by.empty() && window.area.size() >= policy::minimum_window_coverage;
+            })) {
+          return false;
+        }
+        std::vector<policy::unknown_window_t> unknown;
+        for (auto window = windows.begin(); window != windows.end(); ++window) {
+          const auto &[exe, package, matched_by] = window->process;
+          const auto name = file_name(exe);
+          const bool eligible = !window->passive && matched_by.empty() && on_streamed_display(window->handle) &&
+                                policy::can_be_application(name, policy::store_name(name, package)) && !is_part_of_windows(exe);
+          unknown.push_back({window->area.size(), is_covered(windows, window), eligible, known_windows_.at(window->handle).time});
+        }
+        const auto index = policy::window_to_adopt(unknown, start_, now_);
+        if (!index) {
+          return false;
+        }
+        adopted_exe_ = windows[*index].process.exe;
+        processes_.clear();
+        log(std::format("no window is known to belong to the application, so watching {}", file_name(adopted_exe_)));
+        return true;
       }
 
       bool on_streamed_display(HWND window) const {
@@ -446,8 +496,13 @@ namespace platf::launch_reveal {
         refresh_game();
 
         const auto frame = frames_.empty() ? nullptr : frames_.newest();
-        const auto windows = enumerate(frame ? std::optional(frame->display) : std::nullopt);
+        const auto display = frame ? std::optional(frame->display) : std::nullopt;
+        auto windows = enumerate(display);
         remember_windows(windows);
+        if (adopt_unknown_window(windows)) {
+          windows = enumerate(display);
+          remember_windows(windows);
+        }
 
         auto observation = observe(windows, frame);
         track_freeze();
@@ -743,6 +798,8 @@ namespace platf::launch_reveal {
           result.matched_by = "program name";
         } else if (target_.playnite_id.empty() && target_.install_dir.empty() && proc::proc.running_app_contains_pid(pid)) {
           result.matched_by = "launched process";
+        } else if (!adopted_exe_.empty() && _stricmp(adopted_exe_.c_str(), result.exe.c_str()) == 0) {
+          result.matched_by = "new full-screen window";
         }
         return result;
       }
@@ -823,6 +880,7 @@ namespace platf::launch_reveal {
       policy::clock::time_point last_scan_ {};
       std::optional<RECT> display_;
       winrt::handle game_process_;
+      bool was_full_screen_ {false};
       HWND freeze_window_ {};
       std::optional<policy::clock::time_point> frozen_since_;
       policy::message_t message_ {start_};
@@ -841,6 +899,7 @@ namespace platf::launch_reveal {
       policy::clock::time_point anti_cheat_checked_ {};
       std::string install_dir_;
       std::string exe_;
+      std::string adopted_exe_;
       std::string usable_dir_;
       std::string resolved_dir_;
       std::string package_name_;
