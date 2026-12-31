@@ -7,12 +7,16 @@ interface GameDatabaseBucketEntry {
   name?: unknown;
 }
 
+interface GameDatabaseImage {
+  url?: unknown;
+}
+
 interface GameDatabaseRecord {
   id?: unknown;
   name?: unknown;
-  cover?: {
-    url?: unknown;
-  };
+  cover?: GameDatabaseImage;
+  artworks?: GameDatabaseImage[];
+  screenshots?: GameDatabaseImage[];
 }
 
 interface CoverUploadResponse extends Record<string, unknown> {
@@ -31,16 +35,22 @@ function searchBucket(name: string): string {
   return prefix || '@';
 }
 
-function coverCandidate(game: GameDatabaseRecord): CoverCandidate | null {
-  const id = typeof game.id === 'number' || typeof game.id === 'string' ? String(game.id) : '';
-  const name = typeof game.name === 'string' ? game.name : '';
-  const thumbnail = typeof game.cover?.url === 'string' ? game.cover.url : '';
-  const dotIndex = thumbnail.lastIndexOf('.');
-  const slashIndex = thumbnail.lastIndexOf('/');
-  if (!id || !name || dotIndex < 0 || slashIndex < 0) return null;
+function imageSlug(image: GameDatabaseImage | undefined): string {
+  const url = typeof image?.url === 'string' ? image.url : '';
+  return /\/([^/.]+)\.[^/.]+$/.exec(url)?.[1] ?? '';
+}
 
-  const slug = thumbnail.substring(slashIndex + 1, dotIndex);
-  if (!slug) return null;
+function gameIdentity(game: GameDatabaseRecord): { id: string; name: string } {
+  return {
+    id: typeof game.id === 'number' || typeof game.id === 'string' ? String(game.id) : '',
+    name: typeof game.name === 'string' ? game.name : '',
+  };
+}
+
+function coverCandidate(game: GameDatabaseRecord): CoverCandidate | null {
+  const { id, name } = gameIdentity(game);
+  const slug = imageSlug(game.cover);
+  if (!id || !name || !slug) return null;
   return {
     name,
     key: `igdb_${id}`,
@@ -49,7 +59,31 @@ function coverCandidate(game: GameDatabaseRecord): CoverCandidate | null {
   };
 }
 
-export async function searchCovers(name: string): Promise<CoverCandidate[]> {
+// Cropped to 16:9, as the launch splash fills the screen.
+function wideThumbnail(slug: string): string {
+  return `https://images.igdb.com/igdb/image/upload/t_screenshot_med/${slug}.jpg`;
+}
+
+/** Key art first, then screenshots. */
+function splashCandidates(game: GameDatabaseRecord): CoverCandidate[] {
+  const { id, name } = gameIdentity(game);
+  if (!id || !name) return [];
+  const slugs = [...(game.artworks ?? []), ...(game.screenshots ?? [])].map(imageSlug);
+  return [...new Set(slugs)].filter(Boolean).map((slug) => ({
+    name,
+    key: `igdb_${id}_${slug}`,
+    url: wideThumbnail(slug),
+    saveUrl: `https://images.igdb.com/igdb/image/upload/t_1080p_2x/${slug}.jpg`,
+  }));
+}
+
+/** The preview of an image that was chosen in the picker, or an empty string for any other file. */
+export function splashPreviewUrl(path: string): string {
+  const slug = /(?:^|[\\/])igdb_\d+_([a-z\d]+)\.png$/i.exec(path.trim())?.[1];
+  return slug ? wideThumbnail(slug) : '';
+}
+
+async function searchGames(name: string): Promise<GameDatabaseRecord[]> {
   const trimmedName = name.trim();
   if (!trimmedName) return [];
 
@@ -79,9 +113,17 @@ export async function searchCovers(name: string): Promise<CoverCandidate[]> {
     }),
   );
 
-  return games
-    .map((game) => (game ? coverCandidate(game) : null))
+  return games.filter((game): game is GameDatabaseRecord => game !== null);
+}
+
+export async function searchCovers(name: string): Promise<CoverCandidate[]> {
+  return (await searchGames(name))
+    .map(coverCandidate)
     .filter((candidate): candidate is CoverCandidate => candidate !== null);
+}
+
+export async function searchSplashImages(name: string): Promise<CoverCandidate[]> {
+  return (await searchGames(name)).flatMap(splashCandidates);
 }
 
 export async function uploadCover(cover: CoverCandidate): Promise<string> {

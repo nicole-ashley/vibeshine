@@ -368,6 +368,18 @@
           "title": "Configuration overrides"
         }
       },
+      "splashPicker": {
+        "action": "Find image",
+        "description": "Choose key art or a screenshot from the matching IGDB results. It fills the screen.",
+        "empty": "No matching images were found. Try adjusting the application name.",
+        "previewAlt": "The chosen launch splash image",
+        "searchError": "Vibeshine could not search for images.",
+        "searchLabel": "Search for launch splash images",
+        "searchPlaceholder": "Search for a game",
+        "select": "Use {name} image {number}",
+        "title": "Choose launch splash image",
+        "uploadError": "Vibeshine could not download the selected image."
+      },
       "status": {
         "saved": "Saved",
         "unsaved": "Unsaved changes"

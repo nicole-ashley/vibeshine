@@ -121,7 +121,9 @@ for (const ui of ['classic', 'v2'] as const) {
     });
   }
 
-  test(`${ui} applies the explicit layout without rewriting disabled automation`, async ({ page }) => {
+  test(`${ui} applies the explicit layout without rewriting disabled automation`, async ({
+    page,
+  }) => {
     const { saves } = await setup(page, {
       'virtual-screen': true,
       'virtual-display-mode': 'per_client',
@@ -130,7 +132,9 @@ for (const ui of ['classic', 'v2'] as const) {
     });
     await open(page, ui);
     await expect(page.getByText(layoutHint)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Apply this layout for this game' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Apply this layout for this game' })).toHaveCount(
+      0,
+    );
     if (ui === 'v2') {
       await page.locator('#app-display-layout').selectOption('exclusive');
     } else {
@@ -161,12 +165,16 @@ for (const ui of ['classic', 'v2'] as const) {
   });
 
   test(`${ui} explains a generic app verify-only override`, async ({ page }) => {
-    await setup(page, {
-      'virtual-screen': true,
-      'virtual-display-mode': 'per_client',
-      'virtual-display-layout': 'extended_primary_isolated',
-      'config-overrides': { dd_configuration_option: 'verify_only' },
-    }, { dd_configuration_option: 'ensure_active' });
+    await setup(
+      page,
+      {
+        'virtual-screen': true,
+        'virtual-display-mode': 'per_client',
+        'virtual-display-layout': 'extended_primary_isolated',
+        'config-overrides': { dd_configuration_option: 'verify_only' },
+      },
+      { dd_configuration_option: 'ensure_active' },
+    );
     await open(page, ui);
     await expect(page.getByText(layoutHint)).toBeVisible();
   });
@@ -306,7 +314,9 @@ for (const ui of ['classic', 'v2'] as const) {
       await page.screenshot({ path: `${process.env.SPLASH_SCREENSHOTS}/${ui}.png` });
     }
     await color.fill('#aabbcc');
-    await page.getByLabel('Show the application as soon as any window opens').check({ force: true });
+    await page
+      .getByLabel('Show the application as soon as any window opens')
+      .check({ force: true });
     await save(page, ui);
     await expect.poll(() => saves.length).toBe(1);
     expect(saves[0]).toMatchObject({
@@ -318,3 +328,60 @@ for (const ui of ['classic', 'v2'] as const) {
     await expect(color).toHaveValue('#aabbcc');
   });
 }
+
+test('v2 launch splash image comes from the game database', async ({ page }) => {
+  const { saves } = await setup(page, { 'virtual-screen': true });
+  const uploads: Record<string, unknown>[] = [];
+  await page.route('**/api/covers/upload', async (route) => {
+    const body = route.request().postDataJSON();
+    uploads.push(body);
+    await route.fulfill({
+      json: { status: true, path: `C:/Vibeshine/config/covers/${body.key}.png` },
+    });
+  });
+  await page.route('https://raw.githubusercontent.com/LizardByte/GameDB/**', (route) =>
+    route.fulfill({
+      json: route.request().url().includes('/buckets/')
+        ? { 7: { name } }
+        : {
+            id: 7,
+            name,
+            cover: { url: '//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg' },
+            artworks: [{ url: '//images.igdb.com/igdb/image/upload/t_thumb/ar1.jpg' }],
+            screenshots: [
+              { url: '//images.igdb.com/igdb/image/upload/t_thumb/sc1.jpg' },
+              { url: '//images.igdb.com/igdb/image/upload/t_thumb/ar1.jpg' },
+            ],
+          },
+    }),
+  );
+  await page.route('https://images.igdb.com/**', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>',
+    }),
+  );
+  await open(page, 'v2');
+  await page.getByRole('button', { name: 'Find image' }).click();
+  const options = page.getByRole('button', { name: `Use ${name} image` });
+  await expect(options).toHaveCount(2);
+  await options.first().click();
+  await expect(page.locator('#app-launch-splash')).toHaveValue('image');
+  await expect(page.getByAltText('The chosen launch splash image')).toBeVisible();
+  expect(uploads).toEqual([
+    {
+      key: 'igdb_7_ar1',
+      url: 'https://images.igdb.com/igdb/image/upload/t_1080p_2x/ar1.jpg',
+    },
+  ]);
+  await save(page, 'v2');
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0]).toMatchObject({
+    'launch-splash': 'image',
+    'launch-splash-image': 'C:/Vibeshine/config/covers/igdb_7_ar1.png',
+  });
+  // The cover stays as it was.
+  expect(saves[0]).not.toHaveProperty('image-path');
+  await open(page, 'v2');
+  await expect(page.getByAltText('The chosen launch splash image')).toBeVisible();
+});
