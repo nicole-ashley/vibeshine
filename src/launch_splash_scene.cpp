@@ -9,6 +9,7 @@
 #include <cctype>
 #include <charconv>
 #include <fstream>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <utility>
 
@@ -53,10 +54,16 @@ namespace launch_splash {
       while (digits != end && *digits == ' ') {
         ++digits;
       }
-      std::uint32_t id = 0;
-      // Larger numbers are games that were added by hand.
-      if (std::from_chars(digits, end, id).ec == std::errc {}) {
-        return id;
+      std::uint64_t id = 0;
+      if (std::from_chars(digits, end, id).ec != std::errc {}) {
+        continue;
+      }
+      // Non-Steam shortcuts are launched with their ID in the upper half.
+      if ((id & 0xffffffff) == 0x02000000 && id >> 63 != 0) {
+        id >>= 32;
+      }
+      if (id <= std::numeric_limits<std::uint32_t>::max()) {
+        return static_cast<std::uint32_t>(id);
       }
     }
     return 0;

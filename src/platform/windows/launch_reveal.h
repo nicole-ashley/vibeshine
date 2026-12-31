@@ -25,6 +25,9 @@ namespace platf::launch_reveal {
     std::string playnite_id;
     // Known up front for Steam; Playnite reports it when the game starts.
     std::string install_dir;
+    // The program of a non-Steam shortcut. Only compared with running
+    // processes, never opened: any program of the user can edit shortcuts.
+    std::string shortcut_program;
     // Reveal a window of any size instead of waiting for full screen.
     bool any_window {false};
   };

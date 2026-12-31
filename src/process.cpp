@@ -2138,6 +2138,7 @@ namespace proc {
   void proc_t::show_launch_splash() {
     _launch_splash = 0;
     _launch_install_dir = _app.steam_install_dir;
+    _launch_shortcut_program.clear();
     launch_splash::remove();
     const bool launches_something = !_app.playnite_id.empty() || !_app.cmd.empty() || !_app.detached.empty();
     if (!launches_something || platf::dxgi::is_secure_desktop_active()) {
@@ -2166,6 +2167,13 @@ namespace proc {
         }
       } catch (const std::exception &e) {
         BOOST_LOG(warning) << "Launch splash: could not look up Steam game " << steam_app_id << ": " << e.what();
+      }
+    }
+    if (platf::steam::is_shortcut(steam_app_id)) {
+      try {
+        _launch_shortcut_program = platf::dxgi::wide_to_utf8(platf::steam::shortcut_program(steam_app_id).wstring());
+      } catch (const std::exception &e) {
+        BOOST_LOG(warning) << "Launch splash: could not look up Steam shortcut " << steam_app_id << ": " << e.what();
       }
     }
     if (steam_app_id != 0) {
@@ -2286,7 +2294,7 @@ namespace proc {
     // Playnite-backed apps: invoke via Playnite and treat as placebo (lifetime managed via Playnite status)
 #ifdef _WIN32
     if (_launch_splash != 0) {
-      platf::launch_reveal::begin({_launch_splash, _app.name, _app.playnite_id, _launch_install_dir, _app.launch_splash_any_window});
+      platf::launch_reveal::begin({_launch_splash, _app.name, _app.playnite_id, _launch_install_dir, _launch_shortcut_program, _app.launch_splash_any_window});
     }
     if (!_app.playnite_id.empty() && _app.cmd.empty()) {
       // Auto-update Playnite plugin if an update is available

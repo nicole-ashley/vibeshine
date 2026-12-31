@@ -267,6 +267,10 @@ namespace platf::launch_reveal {
 
     private:
       void run(const std::stop_token stop) {
+        // A shortcut to a store or to Playnite only passes the launch on.
+        if (const auto name = file_name(target_.shortcut_program); policy::can_be_application(name, policy::store_name(name, {}))) {
+          shortcut_dir_ = target_.shortcut_program.substr(0, target_.shortcut_program.size() - name.size());
+        }
         refresh_game();
         for (const auto &window : enumerate({})) {
           known_windows_.try_emplace(window.handle, sighting_t {start_, nullptr});
@@ -798,6 +802,8 @@ namespace platf::launch_reveal {
           result.matched_by = "program name";
         } else if (target_.playnite_id.empty() && target_.install_dir.empty() && proc::proc.running_app_contains_pid(pid)) {
           result.matched_by = "launched process";
+        } else if (foreground_app::path_is_under_directory(result.exe, shortcut_dir_)) {
+          result.matched_by = "folder of the Steam shortcut";
         } else if (!adopted_exe_.empty() && _stricmp(adopted_exe_.c_str(), result.exe.c_str()) == 0) {
           result.matched_by = "new full-screen window";
         }
@@ -898,6 +904,7 @@ namespace platf::launch_reveal {
       std::string_view anti_cheat_;
       policy::clock::time_point anti_cheat_checked_ {};
       std::string install_dir_;
+      std::string shortcut_dir_;
       std::string exe_;
       std::string adopted_exe_;
       std::string usable_dir_;

@@ -374,6 +374,7 @@ namespace {
     EXPECT_EQ(steam_app_id(R"("C:\\Program Files (x86)\\Steam\\Steam.exe" -applaunch 1234 -novid)"), 1234u);
     EXPECT_EQ(steam_app_id("Steam://RunGameID/1234"), 1234u);
     // Added to Steam by hand.
+    EXPECT_EQ(steam_app_id("steam://rungameid/17375808096043008000"), 0xf1234567u);
     EXPECT_EQ(steam_app_id("steam://rungameid/12345678901234567890"), 0u);
     EXPECT_EQ(steam_app_id("steam://open/bigpicture"), 0u);
     EXPECT_EQ(steam_app_id("notepad.exe"), 0u);
