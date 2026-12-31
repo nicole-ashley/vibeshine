@@ -111,6 +111,11 @@ namespace platf::steam {
   // Find one installed game in the common OS locations, without the launch
   // metadata that discover() adds on Linux.
   std::optional<game_t> find_installed(std::uint32_t app_id);
+  // The Windows program that a non-Steam shortcut starts, with forward slashes,
+  // or an empty path when it is unknown or too general to identify the game.
+  // Any program of the user can edit shortcuts: only compare this path with
+  // running processes, and never open or run it.
+  std::filesystem::path shortcut_program(std::uint32_t app_id, const std::vector<std::filesystem::path> &roots = {});
   // Discover installed games plus games recorded in Steam's local user
   // library/play-history metadata. This remains entirely local and does not
   // require a Steam Web API key or a public profile.

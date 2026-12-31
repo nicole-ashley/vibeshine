@@ -844,23 +844,44 @@ namespace {
     }
   }
 
-  void apply_shortcuts(const fs::path &config, std::map<std::uint32_t, platf::steam::game_t> &games) {
+  vdf_node read_shortcuts(const fs::path &config) {
     const auto path = config / "shortcuts.vdf";
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
-    if (ec || !size || size > 8U * 1024U * 1024U || !regular(path)) return;
+    if (ec || !size || size > 8U * 1024U * 1024U || !regular(path)) return {};
     std::ifstream input(path, std::ios::binary);
     std::vector<std::uint8_t> bytes(size);
-    if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) return;
+    if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) return {};
 
-    vdf_node root;
     try {
       std::size_t offset = 0;
-      root = parse_binary_vdf(bytes, offset, bytes.size());
+      return parse_binary_vdf(bytes, offset, bytes.size());
     } catch (const std::exception &) {
       // A partial write for one account must not suppress other accounts.
-      return;
+      return {};
     }
+  }
+
+  // The Windows program in a shortcut's Exe field, or an empty path when it
+  // says nothing specific about the game: scripts, URIs, network paths, parts
+  // of Windows and programs directly on a drive.
+  fs::path specific_program(std::string exe) {
+    std::replace(exe.begin(), exe.end(), '\\', '/');
+    if (exe.starts_with('"')) {
+      exe = exe.substr(1, exe.find('"', 1) - 1);
+    }
+    auto lowered = exe;
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lowered.size() < 3 || lowered[0] < 'a' || lowered[0] > 'z' || lowered[1] != ':' || lowered[2] != '/' ||
+        !lowered.ends_with(".exe") || lowered.find('/', 3) == std::string::npos || lowered.find("/../") != std::string::npos ||
+        lowered.substr(2).starts_with("/windows/")) {
+      return {};
+    }
+    return fs::path(std::u8string(exe.begin(), exe.end()));
+  }
+
+  void apply_shortcuts(const fs::path &config, std::map<std::uint32_t, platf::steam::game_t> &games) {
+    const auto root = read_shortcuts(config);
     const auto *shortcuts = find_case_insensitive(root, "shortcuts");
     if (!shortcuts) return;
     for (const auto &[index, entry] : shortcuts->children) {
@@ -1356,6 +1377,28 @@ namespace platf::steam {
       }
     }
     return std::nullopt;
+  }
+
+  fs::path shortcut_program(const std::uint32_t app_id, const std::vector<fs::path> &requested_roots) {
+    if (!is_shortcut(app_id)) return {};
+#ifdef _WIN32
+    windows_discovery::discovery_scope scope;
+#endif
+    for (const auto &root : requested_roots.empty() ? default_library_roots() : requested_roots) {
+      const auto apps = steamapps_for(root);
+      std::error_code ec;
+      for (const auto &user : fs::directory_iterator((apps.empty() ? root : apps.parent_path()) / "userdata", ec)) {
+        const auto shortcuts = read_shortcuts(user.path() / "config");
+        const auto *entries = find_case_insensitive(shortcuts, "shortcuts");
+        if (!entries) continue;
+        for (const auto &[index, entry] : entries->children) {
+          const auto *exe = find_case_insensitive(entry, "exe");
+          if (!exe || number(find_case_insensitive(entry, "appid")) != app_id) continue;
+          if (auto program = specific_program(exe->value); !program.empty()) return program;
+        }
+      }
+    }
+    return {};
   }
 
   std::vector<game_t> discover_catalog(const std::vector<fs::path> &requested_roots) {

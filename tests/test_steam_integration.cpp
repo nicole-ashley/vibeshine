@@ -74,7 +74,8 @@ namespace {
   }
 
   void write_shortcut(const fs::path &config, std::uint32_t id, const std::string &name,
-                      std::uint32_t last_played, bool truncate = false) {
+                      std::uint32_t last_played, bool truncate = false,
+                      const std::string &exe = "\"/arbitrary/user path\"") {
     fs::create_directories(config);
     std::vector<std::uint8_t> bytes;
     const auto field = [&](std::uint8_t type, const char *key) {
@@ -88,7 +89,7 @@ namespace {
     field(1, "AppName");
     append_string(bytes, name);
     field(1, "Exe");
-    append_string(bytes, "\"/arbitrary/user path\"");
+    append_string(bytes, exe);
     field(1, "LaunchOptions");
     append_string(bytes, "%command% ; do-not-run");
     field(2, "LastPlayTime");
@@ -316,6 +317,24 @@ TEST(SteamDiscovery, DiscoversShortcutsWithoutManifestsOrLocalconfigAndExportsOn
   EXPECT_TRUE(wire.artwork_path.empty());
   EXPECT_FALSE(wire.session_artwork_revision.empty());
   EXPECT_EQ(launch_command(wire), launch_command(shortcut));
+}
+
+TEST(SteamDiscovery, FindsOnlySpecificProgramsOfShortcuts) {
+  synthetic_steam_install steam;
+  constexpr std::uint32_t id = 0xf1234567U;
+  const auto program = [&](const std::string &exe) {
+    write_shortcut(steam.root / "userdata/123/config", id, "My Game", 1, false, exe);
+    return shortcut_program(id, {steam.root / "steamapps"}).generic_string();
+  };
+  EXPECT_EQ(program(R"("D:\Games\My Game\Game.exe")"), "D:/Games/My Game/Game.exe");
+  EXPECT_EQ(program(R"("D:\Games\My Game\Game.exe" -fullscreen)"), "D:/Games/My Game/Game.exe");
+  EXPECT_EQ(program(R"(D:\Games\Game.EXE)"), "D:/Games/Game.EXE");
+  for (const auto *general : {R"("D:\Game.exe")", R"("C:\Windows\System32\cmd.exe")", R"("D:\Games\play.bat")",
+                              R"("\\server\games\Game.exe")", R"("D:\Games\..\Game.exe")", "steam://run/42", "/usr/bin/game", "\"", ""}) {
+    EXPECT_EQ(program(general), "") << general;
+  }
+  EXPECT_TRUE(shortcut_program(42, {steam.root}).empty());
+  EXPECT_TRUE(shortcut_program(id + 1, {steam.root}).empty());
 }
 
 TEST(SteamDiscovery, MergesRecentShortcutsAcrossUsersAndIsolatesInvalidRecords) {
