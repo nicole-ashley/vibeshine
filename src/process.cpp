@@ -2668,9 +2668,10 @@ namespace proc {
           placebo = false;
         } else if (_steam_tracking_associated && tracking.reason.find("unavailable") == std::string::npos) {
           // A complete snapshot with no retained PID means the tracked game
-          // tree has exited. Let the normal cleanup path run below.
+          // tree has exited. Keep polling briefly: a game's own launcher can
+          // exit just before the game starts.
           _steam_tracking_associated = false;
-          _steam_tracking_active = false;
+          _steam_tracking_deadline = std::max(_steam_tracking_deadline, now + 3s);
         }
       }
 
@@ -2684,12 +2685,15 @@ namespace proc {
         return _app_id;
       }
 
-      BOOST_LOG(warning) << "Steam app " << _app.steam_id
-                         << " process tree remained untrackable after the 15 second launch window;"
-                            " retaining detached streaming behavior.";
       _steam_tracking_active = false;
-      placebo = true;
-      return _app_id;
+      if (!_steam_tracker.has_associated()) {
+        BOOST_LOG(warning) << "Steam app " << _app.steam_id
+                           << " process tree remained untrackable after the 15 second launch window;"
+                              " retaining detached streaming behavior.";
+        placebo = true;
+        return _app_id;
+      }
+      // The tracked game has exited. Let the normal cleanup path run below.
     }
 
     if (placebo) {

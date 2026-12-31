@@ -249,6 +249,31 @@ TEST(SteamProcessTracker, UsesAvailableRecordsFromAnIncompleteProcSnapshot) {
   EXPECT_TRUE(result.tree.processes.contains(62));
 }
 
+TEST(SteamProcessTracker, RemembersAssociationAfterTheGameExits) {
+  class fake_provider final : public lifecycle::process_snapshot_provider {
+  public:
+    std::optional<lifecycle::process_snapshot> snapshot() override { return lifecycle::process_snapshot {}; }
+  };
+  lifecycle::tracker tracker {std::make_shared<fake_provider>()};
+  ASSERT_TRUE(tracker.begin("/games/example"));
+
+  EXPECT_FALSE(tracker.finish(snapshot({})).associated());
+  EXPECT_FALSE(tracker.has_associated());
+
+  // A launcher from the game's folder starts, exits, and is followed by the game.
+  EXPECT_TRUE(tracker.finish(snapshot({process(60, 1, "/games/example/launcher")})).associated());
+  EXPECT_FALSE(tracker.finish(snapshot({})).associated());
+  EXPECT_TRUE(tracker.has_associated());
+  EXPECT_TRUE(tracker.finish(snapshot({process(61, 1, "/games/example/game")})).associated());
+
+  EXPECT_FALSE(tracker.finish(snapshot({})).associated());
+  EXPECT_TRUE(tracker.tree().empty());
+  EXPECT_TRUE(tracker.has_associated());
+
+  ASSERT_TRUE(tracker.begin("/games/example"));
+  EXPECT_FALSE(tracker.has_associated());
+}
+
 TEST(SteamProcessTracker, GracefullyStopsDescendantsThenKillsOnlyTrackedTree) {
   lifecycle::tracked_tree tree;
   tree.processes.emplace(70, lifecycle::tracked_process {process(70, 1, "/games/game"), false});

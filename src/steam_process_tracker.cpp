@@ -583,6 +583,7 @@ association_result tracker::finish(const process_snapshot &after) {
   }
   auto result = associate(baseline_, after, install_dir_, options_);
   if (result.associated()) {
+    has_associated_ = true;
     if (!tree_.empty()) {
       // Preserve already-associated processes and add descendants discovered
       // on later polls. This matters when the original game binary is a
@@ -656,6 +657,7 @@ void tracker::clear() {
   options_ = {};
   tree_ = {};
   begun_ = false;
+  has_associated_ = false;
 }
 
 stop_result stop_tree(const tracked_tree &tree,

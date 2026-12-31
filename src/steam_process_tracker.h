@@ -117,6 +117,8 @@ namespace platf::steam::lifecycle {
     // snapshots conservatively retain the prior running state.
     bool has_live_processes(const process_snapshot &current) const;
     const tracked_tree &tree() const { return tree_; }
+    // Whether a process tree was found since begin(), even if it has exited.
+    bool has_associated() const { return has_associated_; }
     void clear();
 
   private:
@@ -126,6 +128,7 @@ namespace platf::steam::lifecycle {
     association_options options_;
     tracked_tree tree_;
     bool begun_ = false;
+    bool has_associated_ = false;
   };
 
   enum class signal_kind { terminate, kill };
