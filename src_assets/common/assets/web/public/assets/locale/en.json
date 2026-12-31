@@ -1183,13 +1183,14 @@
     "web_links": "Web Links"
   },
   "launch_splash": {
-    "closing": "Closing {game}…",
-    "loading": "{game} is loading…",
+    "closing": "Closing, just a moment…",
+    "loading": "Loading, please wait…",
     "needs_attention": "{store} may need your attention",
-    "not_responding": "{game} isn't responding",
+    "not_responding": "Something may have gone wrong",
     "press_any_button": "Press any button to show the screen",
-    "starting": "Starting {game}…",
-    "taking_longer": "This is taking longer than usual",
+    "something_needs_attention": "Something may need your attention",
+    "starting": "Launching, just a moment…",
+    "taking_longer": "This is taking a while…",
     "waiting_for_store": "Waiting for {store}…"
   },
   "resources": {
