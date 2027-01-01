@@ -246,7 +246,7 @@ struct core_leaf_t {
   std::uint64_t convert_value = 0;
   ~core_leaf_t() = default;
   bool wants_transform(const source_t &) { return false; }
-  bool process_rgb(const source_t &, capture_mutex_guard_t &, ID3D11ShaderResourceView *&, ID3D11ComputeShader *&) {
+  bool process_rgb(source_t &, capture_mutex_guard_t &, ID3D11ComputeShader *&) {
     require(false, "unexpected RGB processing");
     return false;
   }

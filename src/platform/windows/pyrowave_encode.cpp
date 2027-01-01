@@ -310,8 +310,6 @@ namespace pyrowave::host {
           BOOST_LOG(warning) << "PyroWave: VIBESHINE_PYROWAVE_CONVERSION=d3d11 is set; the D3D12 conversion is disabled"sv;
         }
         config.d3d12_conversion = !params.rtx_hdr && !force_d3d11;
-        // That queue reads the captured picture itself, so nothing can be drawn over it.
-        params.launch_splash = params.launch_splash && !config.d3d12_conversion;
 #endif
         if (params.rtx_hdr || params.launch_splash) {
           config.wants_transform = [this](const d3d11::source_t &source) {

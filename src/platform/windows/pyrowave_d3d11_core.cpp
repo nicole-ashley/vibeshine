@@ -615,14 +615,17 @@ namespace pyrowave::d3d11 {
       return true;
     }
 
-    bool process_rgb(const source_t &captured, capture_mutex_guard_t &capture_guard, ID3D11ShaderResourceView *&srv, ID3D11ComputeShader *&shader) {
-      source_t source = captured;
+    /**
+     * @param source The captured picture, replaced by the processed one.
+     */
+    bool process_rgb(source_t &source, capture_mutex_guard_t &capture_guard, ID3D11ComputeShader *&shader) {
       const bool blank = source.srv == nullptr;
       if (!blank && !snapshot_rgb(source.srv)) {
         return false;
       }
       // The copy is ordered on this device before ReleaseSync. NGX never
       // holds the producer's keyed mutex, including asynchronous feature init.
+      // The D3D12 conversion has its own guard and releases it after the frame.
       if (FAILED(capture_guard.release())) {
         return false;
       }
@@ -651,7 +654,6 @@ namespace pyrowave::d3d11 {
         context11->UpdateSubresource(sdr_to_pq_params.Get(), 0, nullptr, &values, 0, 0);
         last_rgb_parameter = rgb_parameter;
       }
-      srv = source.srv;
       return true;
     }
 
@@ -725,8 +727,8 @@ namespace pyrowave::d3d11 {
 #endif
       }
 
-      ID3D11ShaderResourceView *rgb_srv = source.srv;
-      if (wants_transform(source) && !process_rgb(source, capture_guard, rgb_srv, shader)) {
+      source_t picture = source;
+      if (wants_transform(source) && !process_rgb(picture, capture_guard, shader)) {
         return result_e::failed;
       }
       ID3D11Buffer *cbs[] = {color_matrix.Get(), sdr_to_pq_params.Get(), params.Get()};
@@ -735,7 +737,7 @@ namespace pyrowave::d3d11 {
       if (d3d12_conversion && d3d12_conversion->using_conversion()) {
         d3d12_conversion_t::result_e result = d3d12_conversion_t::result_e::failed;
         try {
-          result = d3d12_conversion->convert(source, &last_params, convert_value + 1);
+          result = d3d12_conversion->convert(picture, &last_params, convert_value + 1);
         } catch (...) {
           // The sink still owns the armed source lease; end the frame without
           // allowing an exception to turn into an untracked fallback release.
@@ -760,7 +762,7 @@ namespace pyrowave::d3d11 {
         }
       }
 #endif
-      ID3D11ShaderResourceView *srv = rgb_srv;
+      ID3D11ShaderResourceView *srv = picture.srv;
       ID3D11UnorderedAccessView *uavs[] = {plane_uavs[0].Get(), plane_uavs[1].Get(), plane_uavs[2].Get()};
       ID3D11SamplerState *samplers[] = {sampler.Get()};
       try {
@@ -845,7 +847,7 @@ namespace pyrowave::d3d11 {
       return nullptr;
     }
 #ifdef SUNSHINE_PYROWAVE_D3D12_CONVERSION
-    if (config.d3d12_conversion && !config.transform_rgb) {
+    if (config.d3d12_conversion && (!config.transform_rgb || config.wants_transform)) {
       impl.d3d12_conversion = d3d12_conversion_t::create(
         adapter,
         impl.device11.Get(),

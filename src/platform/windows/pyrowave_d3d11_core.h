@@ -66,11 +66,13 @@ namespace pyrowave::d3d11 {
     float sdr_white_nits = 100.0f;  ///< For transfer_e::sdr_to_pq.
     std::chrono::milliseconds capture_wait {};  ///< Negotiated frame interval, rounded up.
     // Optional RGB processing on a persistent private snapshot. Capture ownership
-    // is released before this callback; its borrowed SRV must survive encode().
+    // is released before this callback, except with the D3D12 conversion, which keeps
+    // it until the frame is converted. The borrowed SRV must survive encode().
     // The texture is null for black frames, which only wants_transform can ask for.
     std::function<bool(ID3D11Texture2D *, source_t &)> transform_rgb;
     // Whether this frame needs transform_rgb. Runs while the capture is owned, so that
-    // its pixels cannot change. Without it, every frame but black ones is transformed.
+    // its pixels cannot change. Without it, every frame but black ones is transformed
+    // and the D3D12 conversion is not used.
     std::function<bool(const source_t &)> wants_transform;
     bool d3d12_conversion = false;  ///< Convert on a D3D12 compute queue; falls back to D3D11 with a warning.
     bool high_queue_priority = false;
