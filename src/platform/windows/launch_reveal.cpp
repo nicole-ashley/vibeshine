@@ -249,6 +249,27 @@ namespace platf::launch_reveal {
       return search.second;
     }
 
+    /**
+     * @brief Windows of Store applications that `EnumWindows` leaves out, as it does while they fill the screen.
+     */
+    std::vector<HWND> unlisted_windows(const std::vector<HWND> &listed) {
+      std::vector<HWND> result;
+      const auto add = [&](HWND window) {
+        if (window && std::ranges::find(listed, window) == listed.end() && std::ranges::find(result, window) == result.end()) {
+          result.push_back(window);
+        }
+      };
+      add(GetForegroundWindow());
+      for (const auto *name : {L"ApplicationFrameWindow", L"Windows.UI.Core.CoreWindow"}) {
+        HWND window = nullptr;
+        // The order can change meanwhile, so this could go round in circles.
+        for (int i = 0; i < 1000 && (window = FindWindowExW(nullptr, window, name, nullptr)); ++i) {
+          add(window);
+        }
+      }
+      return result;
+    }
+
     class watcher_t {
     public:
       explicit watcher_t(target_t target):
@@ -321,6 +342,11 @@ namespace platf::launch_reveal {
       }
 
       void start_playing() {
+        if (phase_ == phase_e::launching && !game_window_) {
+          const auto front = GetForegroundWindow();
+          const auto name = window_class(front);
+          log(std::format("no window of the application was found; in front: {} [class {}]", file_name(process(content_process(front, name)).exe), name));
+        }
         phase_ = phase_e::playing;
         g_watching = false;
         if (!frames_.empty()) {
@@ -810,56 +836,73 @@ namespace platf::launch_reveal {
         return result;
       }
 
-      std::vector<window_t> enumerate(const std::optional<RECT> &display) {
-        struct context_t {
-          watcher_t *self;
-          const std::optional<RECT> &display;
-          std::vector<window_t> windows;
-        } context {this, display, {}};
+      /**
+       * @return Nothing when the window is not on the display.
+       */
+      std::optional<window_t> inspect(HWND handle, const std::optional<RECT> &streamed_display) {
+        DWORD cloaked = 0;
+        RECT rect {};
+        if (!IsWindowVisible(handle) || IsIconic(handle) || handle == GetShellWindow() ||
+            (SUCCEEDED(DwmGetWindowAttribute(handle, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) ||
+            (FAILED(DwmGetWindowAttribute(handle, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) && !GetWindowRect(handle, &rect))) {
+          return std::nullopt;
+        }
+        RECT display {};
+        if (streamed_display) {
+          display = *streamed_display;
+        } else {
+          // No picture yet, so the streamed display is unknown.
+          MONITORINFO monitor {};
+          monitor.cbSize = sizeof(monitor);
+          if (!GetMonitorInfoW(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            return std::nullopt;
+          }
+          display = monitor.rcMonitor;
+        }
+        const double width = display.right - display.left;
+        const double height = display.bottom - display.top;
+        if (width <= 0 || height <= 0) {
+          return std::nullopt;
+        }
+        window_t window;
+        window.handle = handle;
+        window.area = policy::intersect({(rect.left - display.left) / width, (rect.top - display.top) / height, (rect.right - display.left) / width, (rect.bottom - display.top) / height}, {});
+        if (window.area.size() <= 0) {
+          return std::nullopt;
+        }
+        window.window_class = window_class(handle);
+        window.pid = content_process(handle, window.window_class);
+        const auto style = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+        // "Ghost" is the stand-in that Windows shows over a frozen window.
+        window.passive = (style & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 || window.window_class == "Progman" || window.window_class == "WorkerW" || window.window_class == "Ghost";
+        window.process = process(window.pid);
+        return window;
+      }
 
+      /**
+       * @return The windows on the display, front to back.
+       */
+      std::vector<window_t> enumerate(const std::optional<RECT> &display) {
+        std::vector<HWND> handles;
         EnumWindows([](HWND handle, LPARAM param) -> BOOL {
-          auto &context = *reinterpret_cast<context_t *>(param);
-          DWORD cloaked = 0;
-          RECT rect {};
-          if (!IsWindowVisible(handle) || IsIconic(handle) || handle == GetShellWindow() ||
-              (SUCCEEDED(DwmGetWindowAttribute(handle, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) ||
-              (FAILED(DwmGetWindowAttribute(handle, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) && !GetWindowRect(handle, &rect))) {
-            return TRUE;
-          }
-          RECT display {};
-          if (context.display) {
-            display = *context.display;
-          } else {
-            // No picture yet, so the streamed display is unknown.
-            MONITORINFO monitor {};
-            monitor.cbSize = sizeof(monitor);
-            if (!GetMonitorInfoW(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST), &monitor)) {
-              return TRUE;
-            }
-            display = monitor.rcMonitor;
-          }
-          const double width = display.right - display.left;
-          const double height = display.bottom - display.top;
-          if (width <= 0 || height <= 0) {
-            return TRUE;
-          }
-          window_t window;
-          window.handle = handle;
-          window.area = policy::intersect({(rect.left - display.left) / width, (rect.top - display.top) / height, (rect.right - display.left) / width, (rect.bottom - display.top) / height}, {});
-          if (window.area.size() <= 0) {
-            return TRUE;
-          }
-          window.window_class = window_class(handle);
-          window.pid = content_process(handle, window.window_class);
-          const auto style = GetWindowLongPtrW(handle, GWL_EXSTYLE);
-          // "Ghost" is the stand-in that Windows shows over a frozen window.
-          window.passive = (style & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 || window.window_class == "Progman" || window.window_class == "WorkerW" || window.window_class == "Ghost";
-          window.process = context.self->process(window.pid);
-          context.windows.push_back(std::move(window));
+          reinterpret_cast<std::vector<HWND> *>(param)->push_back(handle);
           return TRUE;
         },
-                    reinterpret_cast<LPARAM>(&context));
-        return std::move(context.windows);
+                    reinterpret_cast<LPARAM>(&handles));
+        std::vector<window_t> windows;
+        for (const auto handle : unlisted_windows(handles)) {
+          auto window = inspect(handle, display);
+          // Windows keeps some of its own there, and they cover nothing.
+          if (window && (!window->process.matched_by.empty() || (handle == GetForegroundWindow() && !is_part_of_windows(window->process.exe)))) {
+            windows.push_back(std::move(*window));
+          }
+        }
+        for (const auto handle : handles) {
+          if (auto window = inspect(handle, display)) {
+            windows.push_back(std::move(*window));
+          }
+        }
+        return windows;
       }
 
       // Process details are cached briefly: a process id can be reused, and a launched
