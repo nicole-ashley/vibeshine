@@ -22,6 +22,7 @@
 #include "display.h"
 #include "display_vram.h"
 #include "launch_reveal.h"
+#include "launch_reveal_frames.h"
 #include "launch_splash_renderer.h"
 #include "pyrowave_d3d11_core.h"
 #include "src/logging.h"

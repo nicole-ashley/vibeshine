@@ -28,6 +28,7 @@ extern "C" {
 #include "half_float.h"
 #include "ipc/ipc_session.h"
 #include "launch_reveal.h"
+#include "launch_reveal_frames.h"
 #include "launch_splash_renderer.h"
 #include "misc.h"
 #include "wgc_capture_policy.h"

@@ -4,6 +4,7 @@
  */
 #include "launch_splash_software.h"
 
+#include "launch_reveal.h"
 #include "launch_splash_renderer.h"
 
 #include <algorithm>

@@ -4,7 +4,7 @@
  */
 #pragma once
 
-#include "launch_reveal.h"
+#include "launch_reveal_frames.h"
 #include "src/launch_splash_software.h"
 #include "src/platform/common.h"
 
