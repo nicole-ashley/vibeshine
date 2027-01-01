@@ -121,9 +121,7 @@ for (const ui of ['classic', 'v2'] as const) {
     });
   }
 
-  test(`${ui} applies the explicit layout without rewriting disabled automation`, async ({
-    page,
-  }) => {
+  test(`${ui} applies the explicit layout without rewriting disabled automation`, async ({ page }) => {
     const { saves } = await setup(page, {
       'virtual-screen': true,
       'virtual-display-mode': 'per_client',
@@ -132,9 +130,7 @@ for (const ui of ['classic', 'v2'] as const) {
     });
     await open(page, ui);
     await expect(page.getByText(layoutHint)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Apply this layout for this game' })).toHaveCount(
-      0,
-    );
+    await expect(page.getByRole('button', { name: 'Apply this layout for this game' })).toHaveCount(0);
     if (ui === 'v2') {
       await page.locator('#app-display-layout').selectOption('exclusive');
     } else {
@@ -165,16 +161,12 @@ for (const ui of ['classic', 'v2'] as const) {
   });
 
   test(`${ui} explains a generic app verify-only override`, async ({ page }) => {
-    await setup(
-      page,
-      {
-        'virtual-screen': true,
-        'virtual-display-mode': 'per_client',
-        'virtual-display-layout': 'extended_primary_isolated',
-        'config-overrides': { dd_configuration_option: 'verify_only' },
-      },
-      { dd_configuration_option: 'ensure_active' },
-    );
+    await setup(page, {
+      'virtual-screen': true,
+      'virtual-display-mode': 'per_client',
+      'virtual-display-layout': 'extended_primary_isolated',
+      'config-overrides': { dd_configuration_option: 'verify_only' },
+    }, { dd_configuration_option: 'ensure_active' });
     await open(page, ui);
     await expect(page.getByText(layoutHint)).toBeVisible();
   });
@@ -310,24 +302,32 @@ for (const ui of ['classic', 'v2'] as const) {
       .getByText('Show the application as soon as any window opens', { exact: true })
       .first()
       .scrollIntoViewIfNeeded();
-    if (process.env.SPLASH_SCREENSHOTS) {
-      await page.screenshot({ path: `${process.env.SPLASH_SCREENSHOTS}/${ui}.png` });
-    }
     await color.fill('#aabbcc');
     await page
       .getByLabel('Show the application as soon as any window opens')
       .check({ force: true });
+    const hideName = page.getByLabel("Hide the application's name");
+    await hideName.check({ force: true });
     await save(page, ui);
     await expect.poll(() => saves.length).toBe(1);
     expect(saves[0]).toMatchObject({
       'launch-splash': 'plain',
       'launch-splash-color': '#aabbcc',
       'launch-splash-any-window': true,
+      'launch-splash-hide-name': true,
     });
     await open(page, ui);
     await expect(color).toHaveValue('#aabbcc');
+    await expect(hideName).toBeChecked();
   });
 }
+
+test('v2 remote monitors have no launch splash', async ({ page }) => {
+  await setup(page, { 'remote-monitor-profile': true });
+  await page.goto(`/v2/library/${uuid}`);
+  await expect(page.locator('#app-name')).toBeVisible();
+  await expect(page.locator('#app-launch-splash')).toHaveCount(0);
+});
 
 test('v2 launch splash image comes from the game database', async ({ page }) => {
   const { saves } = await setup(page, { 'virtual-screen': true });
