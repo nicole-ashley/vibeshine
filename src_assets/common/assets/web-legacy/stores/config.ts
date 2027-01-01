@@ -247,7 +247,7 @@ const defaultGroups = [
       min_threads: 2,
       hevc_mode: 0,
       av1_mode: 0,
-      launch_splash: true,
+      launch_splash: false,
       launch_splash_image: '',
       launch_splash_image_always: false,
       launch_splash_color: '#181a1f',

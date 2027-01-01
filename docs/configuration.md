@@ -5509,7 +5509,7 @@ Covers a Windows stream with the application's artwork while the application sta
 
 The splash returns when a full-screen application closes, or the last window it left open, such as its launcher, until the stream ends. It goes away early when the application opens another window, runs on without one for 60 seconds, or a client presses any button. If the stream goes on after the application has ended, it goes away after another 20 seconds.
 
-Defaults to `enabled`. Each application can choose its own image or background, or turn the splash off.
+Defaults to `disabled`. Each application can choose its own image or background, or turn the splash off.
 
 ### launch_splash_color
 

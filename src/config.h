@@ -472,7 +472,7 @@ namespace config {
   };
 
   struct launch_splash_t {
-    bool enabled {true};
+    bool enabled {false};
     std::string image;  // Used for applications without artwork, or for all of them.
     bool image_always {false};
     std::string color {"#181a1f"};

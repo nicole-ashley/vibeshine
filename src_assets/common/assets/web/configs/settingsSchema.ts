@@ -1241,7 +1241,7 @@ export const settingsDefaults: Record<string, unknown> = {
   audio_sink_capture_only: false,
   virtual_sink: '',
   encoder: '',
-  launch_splash: true,
+  launch_splash: false,
   launch_splash_image: '',
   launch_splash_image_always: false,
   launch_splash_color: '#181a1f',
