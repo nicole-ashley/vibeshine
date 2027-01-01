@@ -35,7 +35,7 @@ namespace platf::launch_reveal {
     // Windows are polled, so a frame this fresh may already show the new window.
     constexpr auto baseline_margin = 300ms;
     constexpr auto frame_history = 3s;
-    // Without an earlier picture, a new window gets this long to draw over the desktop.
+    // Without an earlier picture, a blank one only counts as the desktop after this long.
     constexpr auto unknown_baseline_delay = 1s;
 
     std::string percent(const std::optional<double> value) {
@@ -243,6 +243,7 @@ namespace platf::launch_reveal {
         reveal_ = policy::reveal_t(now_, policy::fullscreen_coverage);
         frames_ = policy::history_t<std::shared_ptr<const frame_t>>(frame_history);
         baseline_.reset();
+        baseline_late_ = false;
         game_window_ = {};
         game_first_seen_.reset();
         forget_frame();
@@ -545,13 +546,21 @@ namespace platf::launch_reveal {
           }
         }
         // Allow for the polling delay: the window can be older than its first sighting.
-        if (frame && frame->time >= game_window_since_ - poll_interval && (baseline_ || now_ - *game_first_seen_ >= unknown_baseline_delay)) {
-          result.detail = policy::detail_share(frame->cells, game->area);
+        if (frame && frame->time >= game_window_since_ - poll_interval) {
+          const auto detail = policy::detail_share(frame->cells, game->area);
+          // A new window can show the desktop until the application draws.
+          if (!baseline_ && (detail >= policy::minimum_detail || now_ - *game_first_seen_ >= unknown_baseline_delay)) {
+            baseline_ = frame;
+            baseline_late_ = true;
+            log("no picture from before the application window; comparing with the first one");
+          }
           if (baseline_) {
+            result.detail = detail;
             result.changed = policy::changed_share(baseline_->cells, frame->cells, game->area);
             result.baseline_blank = policy::detail_share(baseline_->cells, game->area) < policy::minimum_detail;
           }
         }
+        result.baseline_late = baseline_late_;
         result.baseline_missing = !baseline_ || (frame && (baseline_->cells.width != frame->cells.width || baseline_->cells.height != frame->cells.height));
         return result;
       }
@@ -604,6 +613,7 @@ namespace platf::launch_reveal {
       std::optional<policy::clock::time_point> game_first_seen_;
       policy::history_t<std::shared_ptr<const frame_t>> frames_ {frame_history};
       std::shared_ptr<const frame_t> baseline_;
+      bool baseline_late_ {false};
 
       // Last member: it uses all of the above.
       std::jthread thread_;

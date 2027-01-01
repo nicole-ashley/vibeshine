@@ -45,6 +45,8 @@ namespace platf::launch_reveal::policy {
   // Windows leaves the taskbar above a full-screen game that is too busy to respond.
   // Waited for only this long once the game responds, in case the taskbar is stuck there.
   constexpr std::chrono::seconds maximum_taskbar_wait {15};
+  // How long the first picture may count as the desktop when nothing was captured before the window.
+  constexpr std::chrono::seconds maximum_baseline_doubt {10};
 
   /**
    * @brief Tightly packed 8-bit RGB picture.
@@ -167,6 +169,8 @@ namespace platf::launch_reveal::policy {
     bool baseline_missing {false};
     // The picture from before the window was one plain colour here.
     bool baseline_blank {false};
+    // That picture is from after the window appeared, so the application may have drawn it.
+    bool baseline_late {false};
   };
 
   enum class state_e {
@@ -211,7 +215,7 @@ namespace platf::launch_reveal::policy {
       done,
     };
 
-    result_e update(const observation_t &observation);
+    result_e update(observation_t observation);
 
     [[nodiscard]] state_e state() const {
       return state_;
@@ -222,6 +226,7 @@ namespace platf::launch_reveal::policy {
     double required_coverage_;
     std::optional<clock::time_point> ready_since_;
     std::optional<clock::time_point> under_taskbar_since_;
+    std::optional<clock::time_point> baseline_late_since_;
     std::uintptr_t window_ {0};
     // How much a blank screen from this window changed the picture.
     std::optional<double> blank_changed_;

@@ -235,7 +235,16 @@ namespace platf::launch_reveal::policy {
     return observation.detail && *observation.detail < minimum_detail && observation.changed && *observation.changed >= minimum_blanked;
   }
 
-  reveal_t::result_e reveal_t::update(const observation_t &observation) {
+  reveal_t::result_e reveal_t::update(observation_t observation) {
+    if (!observation.baseline_late) {
+      baseline_late_since_.reset();
+    } else if (!baseline_late_since_) {
+      baseline_late_since_ = observation.now;
+    } else if (observation.now - *baseline_late_since_ >= maximum_baseline_doubt) {
+      // Still the same picture, so it is probably the application's own.
+      observation.changed.reset();
+      observation.baseline_missing = true;
+    }
     state_ = classify(observation, required_coverage_);
     // Only this window, for as long as it stays in place: another one starts without a picture.
     if (state_ < state_e::under_taskbar || observation.window != window_) {

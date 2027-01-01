@@ -92,6 +92,35 @@ namespace {
     EXPECT_EQ(classify(sample, minimum_window_coverage), state_e::ready);
   }
 
+  TEST(LaunchReveal, AWindowFromBeforeTheFirstPictureMayStillShowTheDesktop) {
+    const auto start = clock::now();
+    observation_t seen {.window_present = true, .window = 1, .coverage = 1.0, .baseline_late = true};
+    const auto at = [&](reveal_t &reveal, const clock::duration time, const double changed, const double detail) {
+      seen.now = start + time;
+      seen.changed = changed;
+      seen.detail = detail;
+      return reveal.update(seen);
+    };
+
+    // The desktop, a black screen and then a logo.
+    reveal_t drawing {start, fullscreen_coverage};
+    for (auto time = 0ms; time < 3s; time += 100ms) {
+      EXPECT_EQ(at(drawing, time, 0.0, 0.22), reveal_t::result_e::waiting);
+      EXPECT_EQ(drawing.state(), state_e::unchanged);
+    }
+    at(drawing, 3s, 0.22, 0.0);
+    EXPECT_EQ(at(drawing, 4s, 0.22, 0.01), reveal_t::result_e::waiting);
+    EXPECT_EQ(at(drawing, 4500ms, 0.22, 0.01), reveal_t::result_e::reveal);
+
+    // The application had already drawn a picture that stands still.
+    reveal_t still {start, fullscreen_coverage};
+    at(still, 0s, 0.0, 0.5);
+    EXPECT_EQ(at(still, maximum_baseline_doubt - 100ms, 0.0, 0.5), reveal_t::result_e::waiting);
+    EXPECT_EQ(still.state(), state_e::unchanged);
+    EXPECT_EQ(at(still, maximum_baseline_doubt, 0.0, 0.5), reveal_t::result_e::waiting);
+    EXPECT_EQ(at(still, maximum_baseline_doubt + required_ready_time, 0.0, 0.5), reveal_t::result_e::reveal);
+  }
+
   TEST(LaunchReveal, ThePictureHasToLastAndRevealsOnce) {
     const auto start = clock::now();
     reveal_t reveal {start, minimum_window_coverage};
