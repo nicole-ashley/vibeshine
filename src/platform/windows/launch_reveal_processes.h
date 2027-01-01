@@ -77,6 +77,11 @@ namespace platf::launch_reveal {
   private:
     process_t identify(DWORD pid);
 
+    /**
+     * @brief Where a program really is. Remembered, as opening a file is slow and programs do not move while they run.
+     */
+    const std::string &resolved_exe(const std::string &exe);
+
     target_t target_;
     std::string install_dir_;
     std::string shortcut_dir_;
@@ -87,6 +92,7 @@ namespace platf::launch_reveal {
     std::string resolved_dir_;
     std::string package_name_;
     policy::clock::duration kept_ {std::chrono::seconds {2}};
+    std::map<std::string, std::string> resolved_exes_;
     std::map<DWORD, std::pair<policy::clock::time_point, process_t>> processes_;
   };
 }  // namespace platf::launch_reveal

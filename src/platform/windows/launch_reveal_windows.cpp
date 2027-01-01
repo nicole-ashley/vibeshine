@@ -15,6 +15,20 @@
 
 namespace platf::launch_reveal {
   namespace {
+    bool is_shown(HWND window) {
+      DWORD cloaked = 0;
+      return IsWindowVisible(window) && !IsIconic(window) && (FAILED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) || cloaked == 0);
+    }
+
+    /**
+     * @brief Where a rectangle is on a display, in shares of its size.
+     */
+    policy::area_t area_on(const RECT &display, const RECT &rect) {
+      const double width = display.right - display.left;
+      const double height = display.bottom - display.top;
+      return policy::intersect({(rect.left - display.left) / width, (rect.top - display.top) / height, (rect.right - display.left) / width, (rect.bottom - display.top) / height}, {});
+    }
+
     /**
      * @brief Windows of Store applications that `EnumWindows` leaves out, as it does while they fill the screen.
      */
@@ -53,10 +67,8 @@ namespace platf::launch_reveal {
      * @return Nothing when the window is not on the display.
      */
     std::optional<window_t> inspect(processes_t &processes, HWND handle, const std::optional<RECT> &streamed_display) {
-      DWORD cloaked = 0;
       RECT rect {};
-      if (!IsWindowVisible(handle) || IsIconic(handle) || handle == GetShellWindow() ||
-          (SUCCEEDED(DwmGetWindowAttribute(handle, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) ||
+      if (!is_shown(handle) || handle == GetShellWindow() ||
           (FAILED(DwmGetWindowAttribute(handle, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) && !GetWindowRect(handle, &rect))) {
         return std::nullopt;
       }
@@ -72,14 +84,12 @@ namespace platf::launch_reveal {
         }
         display = monitor.rcMonitor;
       }
-      const double width = display.right - display.left;
-      const double height = display.bottom - display.top;
-      if (width <= 0 || height <= 0) {
+      if (IsRectEmpty(&display)) {
         return std::nullopt;
       }
       window_t window;
       window.handle = handle;
-      window.area = policy::intersect({(rect.left - display.left) / width, (rect.top - display.top) / height, (rect.right - display.left) / width, (rect.bottom - display.top) / height}, {});
+      window.area = area_on(display, rect);
       if (window.area.size() <= 0) {
         return std::nullopt;
       }
@@ -130,14 +140,15 @@ namespace platf::launch_reveal {
     return button;
   }
 
+  bool is_crash_report(const window_t &window) {
+    return _stricmp(file_name(window.process.exe).c_str(), "WerFault.exe") == 0;
+  }
+
   bool is_system_error(const window_t &window) {
     if (!window.process.matched_by.empty()) {
       return false;
     }
-    if (_stricmp(file_name(window.process.exe).c_str(), "WerFault.exe") == 0) {
-      return true;
-    }
-    return window.window_class == "#32770" && is_part_of_windows(window.process.exe);
+    return is_crash_report(window) || (window.window_class == "#32770" && is_part_of_windows(window.process.exe));
   }
 
   DWORD content_process(HWND window, const std::string &name) {
@@ -217,16 +228,12 @@ namespace platf::launch_reveal {
     // From top to bottom.
     EnumWindows([](HWND window, LPARAM context) -> BOOL {
       auto &search = *reinterpret_cast<search_t *>(context);
-      DWORD cloaked = 0;
       RECT rect {};
-      if (!IsWindowVisible(window) || IsIconic(window) || (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 ||
-          (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) ||
+      if (!is_shown(window) || (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 ||
           !GetWindowRect(window, &rect)) {
         return TRUE;
       }
-      const double width = search.area.right - search.area.left;
-      const double height = search.area.bottom - search.area.top;
-      const auto covered = policy::intersect({(rect.left - search.area.left) / width, (rect.top - search.area.top) / height, (rect.right - search.area.left) / width, (rect.bottom - search.area.top) / height}, {}).size();
+      const auto covered = area_on(search.area, rect).size();
       DWORD pid = 0;
       GetWindowThreadProcessId(window, &pid);
       // Every Store application has its frame from the same program.

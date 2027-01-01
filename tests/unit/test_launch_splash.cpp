@@ -1,11 +1,15 @@
 #include "src/launch_splash.h"
+#include "src/launch_splash_canvases.h"
 #include "src/launch_splash_input.h"
 #include "src/launch_splash_scene.h"
 #include "src/launch_splash_software.h"
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <memory>
+#include <nlohmann/json.hpp>
 
 namespace {
   using namespace launch_splash;
@@ -270,6 +274,86 @@ namespace {
     EXPECT_EQ(load_texts(directory, "zz").starting, texts_t {}.starting);
     EXPECT_EQ(load_texts(directory, "../xx").starting, texts_t {}.starting);
     std::filesystem::remove_all(directory);
+  }
+
+  TEST(LaunchSplashScene, EveryShippedSentenceIsRead) {
+    const auto repository = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+    std::ifstream file(repository / "src_assets/common/assets/web/public/assets/locale/en.json", std::ios::binary);
+    auto catalog = nlohmann::json::parse(file);
+    for (auto &text : catalog.at("launch_splash")) {
+      text = "translated " + text.get<std::string>();
+    }
+    const auto directory = std::filesystem::temp_directory_path() / "launch-splash-catalog-test";
+    std::filesystem::create_directories(directory);
+    std::ofstream(directory / "xx.json") << catalog.dump();
+    const auto texts = load_texts(directory, "xx");
+    std::filesystem::remove_all(directory);
+    const texts_t english;
+    for (const auto text : {&texts_t::starting, &texts_t::waiting_for_store, &texts_t::loading, &texts_t::needs_attention, &texts_t::something_needs_attention, &texts_t::taking_longer, &texts_t::not_responding, &texts_t::closing, &texts_t::press_any_button}) {
+      EXPECT_EQ(texts.*text, "translated " + english.*text);
+    }
+  }
+
+  TEST(LaunchSplashScene, FindsTheSteamIdOfAnApplication) {
+    EXPECT_EQ(parse_steam_id(""), 0u);
+    EXPECT_EQ(parse_steam_id("none"), 0u);
+    EXPECT_EQ(parse_steam_id("620"), 620u);
+    EXPECT_EQ(parse_steam_id("4294967295"), 4294967295u);
+    EXPECT_EQ(parse_steam_id("4294967296"), 0u);
+    EXPECT_EQ(steam_app_id("notepad.exe", {}), 0u);
+    EXPECT_EQ(steam_app_id("", {"notepad.exe", "steam://rungameid/620", "steam://rungameid/400"}), 620u);
+    EXPECT_EQ(steam_app_id("steam://rungameid/70", {"steam://rungameid/620"}), 70u);
+  }
+
+  class LaunchSplashCanvases: public testing::Test {
+  protected:
+    std::atomic_int loads {0};
+    std::atomic_int compositions {0};
+    std::shared_ptr<const scene_t> scene = std::make_shared<scene_t>();
+    canvases_t canvases {
+      [this](const scene_t &) {
+        ++loads;
+        return canvases_t::artwork_t {};
+      },
+      [this](const scene_t &, const canvases_t::artwork_t &, const int width, const int height) {
+        ++compositions;
+        return art::compose({}, {}, width, height);
+      }
+    };
+  };
+
+  TEST_F(LaunchSplashCanvases, PreparedPicturesAreOnlyMadeOnce) {
+    canvases.prepare(1, scene, 64, 36);
+    const auto first = canvases.get(1, scene, 64, 36);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first, canvases.get(1, scene, 64, 36));
+    EXPECT_EQ(loads, 1);
+    EXPECT_EQ(compositions, 1);
+  }
+
+  TEST_F(LaunchSplashCanvases, AnotherSizeUsesTheArtworkThatIsAlreadyRead) {
+    canvases.prepare(1, scene, 64, 36);
+    EXPECT_EQ(canvases.get(1, scene, 32, 18)->picture.width, 32);
+    EXPECT_EQ(loads, 1);
+    EXPECT_EQ(compositions, 2);
+  }
+
+  TEST_F(LaunchSplashCanvases, ANewLaunchReplacesTheOldPictures) {
+    const auto old = canvases.get(1, scene, 64, 36);
+    const auto current = canvases.get(2, scene, 64, 36);
+    EXPECT_NE(old, current);
+    // An encoder that still shows the old launch does not push out the new one.
+    EXPECT_TRUE(canvases.get(1, scene, 64, 36));
+    EXPECT_EQ(current, canvases.get(2, scene, 64, 36));
+    EXPECT_EQ(loads, 3);
+  }
+
+  TEST_F(LaunchSplashCanvases, FreesPicturesThatNobodyDraws) {
+    const std::weak_ptr picture = canvases.get(1, scene, 64, 36);
+    EXPECT_FALSE(picture.expired());
+    canvases.clear();
+    EXPECT_TRUE(picture.expired());
+    EXPECT_TRUE(canvases.get(1, scene, 64, 36));
   }
 
   TEST(LaunchSplashArt, RecognisesArtworkByShape) {

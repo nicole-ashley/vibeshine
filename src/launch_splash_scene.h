@@ -32,6 +32,11 @@ namespace launch_splash {
   };
 
   /**
+   * @brief Whether an application should have a splash at all.
+   */
+  bool has_splash(const app_settings_t &app, const global_settings_t &global);
+
+  /**
    * @param artwork The application's own artwork, best first. Empty strings are ignored.
    * @return Nothing when the application should not have a splash.
    */
@@ -41,6 +46,16 @@ namespace launch_splash {
    * @brief The game that a command starts through Steam, or 0. Games that were added to Steam by hand do not count.
    */
   std::uint32_t steam_app_id(std::string_view command);
+
+  /**
+   * @brief Read a Steam ID from the application's settings. Zero without one.
+   */
+  std::uint32_t parse_steam_id(std::string_view text);
+
+  /**
+   * @brief The Steam game that an application added by hand starts, or 0. Its first command with a game counts.
+   */
+  std::uint32_t steam_app_id(std::string_view command, const std::vector<std::string> &detached);
 
   /**
    * @brief Read the splash's sentences from the web interface's translations.

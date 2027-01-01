@@ -5,29 +5,32 @@
 #include "launch_splash_renderer.h"
 
 #include "image_convert.h"
+#include "src/launch_splash_canvases.h"
 #include "src/logging.h"
+#include "user_files.h"
 #include "utf_utils.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <d2d1.h>
-#include <deque>
 #include <dwrite.h>
-#include <mutex>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 #include <wincodec.h>
 
 namespace platf::launch_splash_renderer {
   namespace {
     namespace art = ::launch_splash::art;
+    using ::launch_splash::canvases_t;
     using ::launch_splash::art::canvas_t;
     using ::launch_splash::art::image_t;
 
     constexpr UINT maximum_artwork_side = 3840;
     using art::message_size;
     constexpr double hint_size = 0.021;
-    constexpr std::size_t kept_canvases = 4;
+    constexpr std::uintmax_t maximum_artwork_bytes = 64 * 1024 * 1024;
 
     // Matches launch_splash_cbuffer in launch_splash_ps.hlsl.
     struct constants_t {
@@ -56,11 +59,30 @@ namespace platf::launch_splash_renderer {
       return factory;
     }
 
-    image_t load_artwork(const std::string &path) {
+    std::vector<std::uint8_t> read_file(const std::filesystem::path &path) {
+      std::error_code ec;
+      const auto size = std::filesystem::is_regular_file(path, ec) ? std::filesystem::file_size(path, ec) : 0;
+      if (ec || size == 0 || size > maximum_artwork_bytes) {
+        return {};
+      }
+      std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+      std::ifstream file(path, std::ios::binary);
+      if (!file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+        return {};
+      }
+      return bytes;
+    }
+
+    image_t load_image(const std::string &path) {
       if (path.empty()) {
         return {};
       }
-      auto image = img::load_image(utf_utils::from_utf8(path), maximum_artwork_side);
+      auto image = img::load_image(
+        user_files::read(path, [&] {
+          return read_file(utf_utils::from_utf8(path));
+        }),
+        maximum_artwork_side
+      );
       if (image.empty()) {
         BOOST_LOG(warning) << "Launch splash: could not read the artwork \"" << path << '"';
       }
@@ -140,24 +162,33 @@ namespace platf::launch_splash_renderer {
       return coverage;
     }
 
-    std::shared_ptr<const canvas_t> make_canvas(const ::launch_splash::scene_t &scene, const int width, const int height) {
+    canvases_t::artwork_t load_artwork(const ::launch_splash::scene_t &scene) {
+      const img::CoInitGuard com;
+      canvases_t::artwork_t artwork {scene.source, load_image(scene.source.image_path)};
+      for (auto next = scene.source.fallbacks.begin(); artwork.image.empty() && next != scene.source.fallbacks.end(); ++next) {
+        artwork.image = load_image(*next);
+        artwork.source.chosen_by_user = false;
+      }
+      return artwork;
+    }
+
+    canvas_t make_canvas(const ::launch_splash::scene_t &scene, const canvases_t::artwork_t &artwork, const int width, const int height) {
       const img::CoInitGuard com;
       const auto imaging = make_imaging_factory();
-      auto source = scene.source;
-      auto artwork = load_artwork(source.image_path);
-      for (auto next = source.fallbacks.begin(); artwork.empty() && next != source.fallbacks.end(); ++next) {
-        artwork = load_artwork(*next);
-        source.chosen_by_user = false;
-      }
-      auto canvas = std::make_shared<canvas_t>(compose(source, artwork, width, height));
-      if (canvas->name_y && imaging) {
-        const double size = height * canvas->name_height;
+      auto canvas = compose(artwork.source, artwork.image, width, height);
+      if (canvas.name_y && imaging) {
+        const double size = height * canvas.name_height;
         const int strip = std::min(height, static_cast<int>(std::ceil(size * 2)));
-        const int top = std::clamp(static_cast<int>(height * *canvas->name_y) - strip / 2, 0, height - strip);
-        const auto coverage = draw_text(imaging.get(), width, strip, {{scene.game, height * *canvas->name_y - top, size * art::name_text_size, true, 1.0f}});
-        art::draw_name(*canvas, coverage, top, size * art::name_text_size);
+        const int top = std::clamp(static_cast<int>(height * *canvas.name_y) - strip / 2, 0, height - strip);
+        const auto coverage = draw_text(imaging.get(), width, strip, {{scene.game, height * *canvas.name_y - top, size * art::name_text_size, true, 1.0f}});
+        art::draw_name(canvas, coverage, top, size * art::name_text_size);
       }
       return canvas;
+    }
+
+    canvases_t &canvases() {
+      static canvases_t canvases {load_artwork, make_canvas};
+      return canvases;
     }
 
     winrt::com_ptr<ID3D11ShaderResourceView> upload(ID3D11Device *device, const void *data, const UINT width, const UINT height, const UINT pitch, const DXGI_FORMAT format) {
@@ -180,30 +211,16 @@ namespace platf::launch_splash_renderer {
     }
   }  // namespace
 
-  std::shared_ptr<const canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, const int width, const int height) {
-    struct entry_t {
-      std::uint64_t launch;
-      int width;
-      int height;
-      std::shared_ptr<const canvas_t> canvas;
-    };
+  void prepare_canvas(const ::launch_splash::frame_t &frame, const int width, const int height) {
+    canvases().prepare(frame.launch, frame.scene, width, height);
+  }
 
-    static std::mutex mutex;
-    static std::deque<entry_t> entries;
-    std::lock_guard lock(mutex);
-    std::erase_if(entries, [&](const auto &entry) {
-      return entry.launch != frame.launch;
-    });
-    for (const auto &entry : entries) {
-      if (entry.width == width && entry.height == height) {
-        return entry.canvas;
-      }
-    }
-    entries.push_back({frame.launch, width, height, make_canvas(*frame.scene, width, height)});
-    if (entries.size() > kept_canvases) {
-      entries.pop_front();
-    }
-    return entries.back().canvas;
+  std::shared_ptr<const canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, const int width, const int height) {
+    return canvases().get(frame.launch, frame.scene, width, height);
+  }
+
+  void free_canvases() {
+    canvases().clear();
   }
 
   ::launch_splash::software::strip_t draw_message(const canvas_t &canvas, const ::launch_splash::frame_t &frame) {

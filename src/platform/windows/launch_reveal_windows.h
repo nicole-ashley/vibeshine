@@ -57,6 +57,11 @@ namespace platf::launch_reveal {
   bool is_message_box(const window_t &window);
 
   /**
+   * @brief Whether Windows reports that a program has crashed.
+   */
+  bool is_crash_report(const window_t &window);
+
+  /**
    * @brief Whether Windows itself reports a problem, such as a missing DLL, a crash or a blocked program.
    */
   bool is_system_error(const window_t &window);

@@ -8,6 +8,7 @@
 #include "playnite_integration.h"
 #include "src/logging.h"
 #include "tools/playnite_launcher/focus_utils.h"
+#include "user_files.h"
 #include "utf_utils.h"
 
 #include <algorithm>
@@ -17,6 +18,8 @@
 #include <fstream>
 #include <mutex>
 #include <psapi.h>
+#include <tuple>
+#include <utility>
 #include <winrt/base.h>
 
 namespace platf::launch_reveal {
@@ -36,7 +39,7 @@ namespace platf::launch_reveal {
     }
 
     // Follows the links between WindowsApps and the folder a Store game is really in.
-    std::string resolved_directory(const std::string &path) {
+    std::string resolved_path(const std::string &path) {
       winrt::file_handle handle {CreateFileW(utf_utils::from_utf8(path).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
       std::array<wchar_t, 1024> buffer {};
       if (!handle || GetFinalPathNameByHandleW(handle.get(), buffer.data(), static_cast<DWORD>(buffer.size()), FILE_NAME_NORMALIZED) - 1 >= buffer.size() - 1) {
@@ -144,8 +147,13 @@ namespace platf::launch_reveal {
     const std::filesystem::path path(utf_utils::from_utf8(install_dir));
     // A bare drive would match every program on it.
     usable_dir_ = path.has_relative_path() ? install_dir : std::string {};
-    resolved_dir_ = usable_dir_.empty() ? std::string {} : resolved_directory(install_dir);
-    package_name_ = usable_dir_.empty() ? std::string {} : read_package_name(path);
+    resolved_dir_.clear();
+    package_name_.clear();
+    if (!usable_dir_.empty()) {
+      std::tie(resolved_dir_, package_name_) = user_files::read(install_dir, [&] {
+        return std::pair(resolved_path(install_dir), read_package_name(path));
+      });
+    }
     if (package_name_.empty() && path.parent_path().filename() == L"WindowsApps") {
       // These folders are called Name_Version_Architecture_Resource_Publisher.
       const auto folder = utf_utils::to_utf8(path.filename().wstring());
@@ -171,7 +179,7 @@ namespace platf::launch_reveal {
     const auto expected = file_name(exe_);
     if (foreground_app::path_is_under_directory(result.exe, usable_dir_)) {
       result.matched_by = "install folder";
-    } else if (!resolved_dir_.empty() && foreground_app::path_is_under_directory(resolved_directory(result.exe), resolved_dir_)) {
+    } else if (!resolved_dir_.empty() && foreground_app::path_is_under_directory(resolved_exe(result.exe), resolved_dir_)) {
       result.matched_by = "resolved install folder";
     } else if (policy::package_has_name(result.package, package_name_)) {
       result.matched_by = "Store package";
@@ -185,6 +193,15 @@ namespace platf::launch_reveal {
       result.matched_by = "new full-screen window";
     }
     return result;
+  }
+
+  const std::string &processes_t::resolved_exe(const std::string &exe) {
+    auto &resolved = resolved_exes_[exe];
+    // Asking about a program on a server would sign in to it with the computer's own account.
+    if (resolved.empty() && !exe.starts_with("\\\\")) {
+      resolved = resolved_path(exe);
+    }
+    return resolved;
   }
 
   void processes_t::adopt_program(const std::string &exe) {

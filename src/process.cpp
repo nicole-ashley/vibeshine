@@ -70,6 +70,7 @@
   #include "platform/windows/frame_limiter.h"
   #include "platform/windows/ipc/misc_utils.h"
   #include "platform/windows/launch_reveal.h"
+  #include "platform/windows/launch_splash_renderer.h"
   #include "platform/windows/lossless_scaling_paths.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/playnite_integration.h"
@@ -933,8 +934,7 @@ namespace proc {
 
     // The catalog ID of a non-Steam shortcut, or zero for any other application.
     std::uint32_t steam_shortcut_id(const ctx_t &app) {
-      std::uint32_t id = 0;
-      std::from_chars(app.steam_id.data(), app.steam_id.data() + app.steam_id.size(), id);
+      const auto id = launch_splash::parse_steam_id(app.steam_id);
       return platf::steam::is_shortcut(id) ? id : 0;
     }
   }  // namespace
@@ -1051,7 +1051,6 @@ namespace proc {
 #ifdef _WIN32
     _lossless_stop_requested.store(other._lossless_stop_requested.load(std::memory_order_acquire), std::memory_order_release);
     _deferred_launch = other._deferred_launch.load(std::memory_order_acquire);
-    _launch_splash = std::exchange(other._launch_splash, 0);
     other._lossless_profile_applied = false;
 #endif
   }
@@ -1085,7 +1084,6 @@ namespace proc {
       _app_prep_begin = other._app_prep_begin;
 #ifdef _WIN32
       _deferred_launch = other._deferred_launch.load(std::memory_order_acquire);
-      _launch_splash = std::exchange(other._launch_splash, 0);
       _lossless_thread = std::move(other._lossless_thread);
       _lossless_stop_requested.store(other._lossless_stop_requested.load(std::memory_order_acquire), std::memory_order_release);
       _lossless_profile_applied = other._lossless_profile_applied;
@@ -2142,14 +2140,19 @@ namespace proc {
 #endif
 
 #ifdef _WIN32
-  void proc_t::show_launch_splash() {
-    _launch_splash = 0;
-    _launch_install_dir = _app.steam_install_dir;
-    _launch_shortcut_program.clear();
+  platf::launch_reveal::target_t proc_t::show_launch_splash() {
     launch_splash::remove();
+    platf::launch_reveal::target_t target {
+      .name = _app.name,
+      .playnite_id = _app.playnite_id,
+      .install_dir = _app.steam_install_dir,
+      .any_window = _app.launch_splash_any_window,
+    };
+    const launch_splash::app_settings_t app_settings {_app.launch_splash, _app.launch_splash_image, _app.launch_splash_color, _app.launch_splash_hide_name};
+    const launch_splash::global_settings_t global_settings {config::launch_splash.enabled, config::launch_splash.image, config::launch_splash.image_always, config::launch_splash.color};
     const bool launches_something = !_app.playnite_id.empty() || !_app.cmd.empty() || !_app.detached.empty();
-    if (!launches_something || platf::dxgi::is_secure_desktop_active()) {
-      return;
+    if (!launches_something || !launch_splash::has_splash(app_settings, global_settings) || platf::dxgi::is_secure_desktop_active()) {
+      return target;
     }
     std::string cover;
     if (!launch_splash::art::is_placeholder(_app.image_path)) {
@@ -2159,18 +2162,14 @@ namespace proc {
       }
     }
     std::string steam_hero;
-    std::uint32_t steam_app_id = 0;
-    std::from_chars(_app.steam_id.data(), _app.steam_id.data() + _app.steam_id.size(), steam_app_id);
+    auto steam_app_id = launch_splash::parse_steam_id(_app.steam_id);
     if (steam_app_id == 0 && _app.playnite_id.empty()) {
       // An application that was added by hand can start a Steam game too.
-      steam_app_id = launch_splash::steam_app_id(_app.cmd);
-      for (auto command = _app.detached.begin(); steam_app_id == 0 && command != _app.detached.end(); ++command) {
-        steam_app_id = launch_splash::steam_app_id(*command);
-      }
+      steam_app_id = launch_splash::steam_app_id(_app.cmd, _app.detached);
       try {
         if (const auto game = platf::steam::find_installed(steam_app_id)) {
           platf::steam::artwork::cache_hero(*game, platf::appdata());
-          _launch_install_dir = platf::dxgi::wide_to_utf8(game->install_dir.wstring());
+          target.install_dir = platf::dxgi::wide_to_utf8(game->install_dir.wstring());
         }
       } catch (const std::exception &e) {
         BOOST_LOG(warning) << "Launch splash: could not look up Steam game " << steam_app_id << ": " << e.what();
@@ -2178,7 +2177,7 @@ namespace proc {
     }
     if (platf::steam::is_shortcut(steam_app_id)) {
       try {
-        _launch_shortcut_program = platf::dxgi::wide_to_utf8(platf::steam::shortcut_program(steam_app_id).wstring());
+        target.shortcut_program = platf::dxgi::wide_to_utf8(platf::steam::shortcut_program(steam_app_id).wstring());
       } catch (const std::exception &e) {
         BOOST_LOG(warning) << "Launch splash: could not look up Steam shortcut " << steam_app_id << ": " << e.what();
       }
@@ -2187,19 +2186,21 @@ namespace proc {
       const auto hero = platf::steam::artwork::hero_cache_path(platf::appdata(), steam_app_id);
       std::error_code ec;
       if (std::filesystem::is_regular_file(hero, ec)) {
-        steam_hero = hero.string();
+        steam_hero = platf::dxgi::wide_to_utf8(hero.wstring());
       }
     }
-    auto source = launch_splash::choose_source(
-      {_app.launch_splash, _app.launch_splash_image, _app.launch_splash_color, _app.launch_splash_hide_name},
-      {config::launch_splash.enabled, config::launch_splash.image, config::launch_splash.image_always, config::launch_splash.color},
-      {_app.playnite_background_path, steam_hero, cover, _app.playnite_icon_path}
-    );
-    if (!source) {
-      return;
-    }
+    auto source = launch_splash::choose_source(app_settings, global_settings, {_app.playnite_background_path, steam_hero, cover, _app.playnite_icon_path});
     const std::filesystem::path locales {SUNSHINE_ASSETS_DIR "/web/v2/assets/locale"};
-    _launch_splash = launch_splash::show({_app.name, std::move(*source), launch_splash::load_texts(locales, config::sunshine.locale)});
+    target.launch = launch_splash::show({_app.name, std::move(*source), launch_splash::load_texts(locales, config::sunshine.locale)});
+    if (const auto frame = launch_splash::current()) {
+      // The stream's own size is usually that of the display too.
+      const auto width = util::from_view(_env["SUNSHINE_CLIENT_WIDTH"].to_string());
+      const auto height = util::from_view(_env["SUNSHINE_CLIENT_HEIGHT"].to_string());
+      if (width > 0 && height > 0) {
+        platf::launch_splash_renderer::prepare_canvas(*frame, static_cast<int>(width), static_cast<int>(height));
+      }
+    }
+    return target;
   }
 #endif
 
@@ -2211,8 +2212,7 @@ namespace proc {
     });
 
 #ifdef _WIN32
-    show_launch_splash();
-    launch_splash::set_message(_launch_splash, launch_splash::message_e::starting);
+    auto launch_target = show_launch_splash();
     std::unordered_set<DWORD> lossless_baseline_pids;
     bool lossless_monitor_started = false;
     std::string lossless_install_dir_hint;
@@ -2300,8 +2300,8 @@ namespace proc {
 
     // Playnite-backed apps: invoke via Playnite and treat as placebo (lifetime managed via Playnite status)
 #ifdef _WIN32
-    if (_launch_splash != 0) {
-      platf::launch_reveal::begin({_launch_splash, _app.name, _app.playnite_id, _launch_install_dir, _launch_shortcut_program, _app.launch_splash_any_window});
+    if (launch_target.launch != 0) {
+      platf::launch_reveal::begin(std::move(launch_target));
     }
     if (!_app.playnite_id.empty() && _app.cmd.empty()) {
       // Auto-update Playnite plugin if an update is available
@@ -2888,7 +2888,6 @@ namespace proc {
     _env["VIBESHINE_DUALSENSE_HAPTICS_MAPPING"] = "";
     _env["VIBESHINE_DUALSENSE_HAPTICS_DLL"] = "";
     _deferred_launch = false;
-    _launch_splash = 0;
     _lossless_should_start_support = false;
     stop_lossless_scaling_support();
 #endif
@@ -2956,6 +2955,10 @@ namespace proc {
     terminate_process_group(_process, _process_group, remaining_timeout);
     _process = bp::child();
     _process_group = bp::group();
+#ifdef _WIN32
+    // The closing splash has been drawn by now.
+    platf::launch_splash_renderer::free_canvases();
+#endif
 
 #if defined(_WIN32) || defined(__linux__)
     _steam_big_picture.finish([&](auto action) {

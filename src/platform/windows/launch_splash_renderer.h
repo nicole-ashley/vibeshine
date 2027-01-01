@@ -27,6 +27,18 @@ namespace platf::launch_splash_renderer {
   }
 
   /**
+   * @brief Start on the picture in the background, in the size that the stream will probably have.
+   */
+  void prepare_canvas(const ::launch_splash::frame_t &frame, int width, int height);
+
+  /**
+   * @brief Free the finished pictures once the application has ended. Encoders keep the ones they still draw.
+   *
+   * They stay until then because the closing splash must not wait for them.
+   */
+  void free_canvases();
+
+  /**
    * @brief The finished picture without message and spinner. Shared: clients and rebuilt encoders often need the same one.
    */
   std::shared_ptr<const ::launch_splash::art::canvas_t> shared_canvas(const ::launch_splash::frame_t &frame, int width, int height);

@@ -275,10 +275,7 @@ namespace platf::launch_reveal {
         GetWindowThreadProcessId(game_window_, &owner);
         closing.reopened = closing.full_screen_window && !observation.frozen && observation.covered <= policy::maximum_covered && owner == watched_game_owner();
         closing.other_window = std::ranges::any_of(windows, [](const window_t &window) {
-          if (_stricmp(file_name(window.process.exe).c_str(), "WerFault.exe") == 0) {
-            return true;
-          }
-          return !window.process.matched_by.empty() && window.area.size() < policy::fullscreen_coverage && (is_message_box(window) || window.area.size() >= policy::minimum_window_coverage);
+          return is_crash_report(window) || (!window.process.matched_by.empty() && window.area.size() < policy::fullscreen_coverage && (is_message_box(window) || window.area.size() >= policy::minimum_window_coverage));
         });
         if (reveal_.update(observation) == policy::reveal_t::result_e::reveal) {
           return finish("the application has opened another window");

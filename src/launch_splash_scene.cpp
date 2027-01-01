@@ -14,9 +14,13 @@
 #include <utility>
 
 namespace launch_splash {
+  bool has_splash(const app_settings_t &app, const global_settings_t &global) {
+    return global.enabled && app.mode != "off";
+  }
+
   std::optional<art::source_t> choose_source(const app_settings_t &app, const global_settings_t &global, std::vector<std::string> artwork) {
     std::erase(artwork, std::string {});
-    if (!global.enabled || app.mode == "off") {
+    if (!has_splash(app, global)) {
       return std::nullopt;
     }
     art::source_t source;
@@ -68,6 +72,20 @@ namespace launch_splash {
       }
     }
     return 0;
+  }
+
+  std::uint32_t steam_app_id(const std::string_view command, const std::vector<std::string> &detached) {
+    auto id = steam_app_id(command);
+    for (auto next = detached.begin(); id == 0 && next != detached.end(); ++next) {
+      id = steam_app_id(*next);
+    }
+    return id;
+  }
+
+  std::uint32_t parse_steam_id(const std::string_view text) {
+    std::uint32_t id = 0;
+    std::from_chars(text.data(), text.data() + text.size(), id);
+    return id;
   }
 
   texts_t load_texts(const std::filesystem::path &locale_directory, const std::string &locale) {

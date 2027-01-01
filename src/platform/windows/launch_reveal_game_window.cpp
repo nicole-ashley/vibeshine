@@ -17,9 +17,6 @@ namespace platf::launch_reveal {
     std::atomic<DWORD> g_game_pid {0};
     std::atomic<HMONITOR> g_game_monitor {nullptr};
     std::atomic<std::uint64_t> g_game_launch {0};
-    // What that costs.
-    std::atomic<std::uint64_t> g_checks {0};
-    std::atomic<std::int64_t> g_check_nanoseconds {0};
   }  // namespace
 
   void watch_game_window(HWND window, const DWORD owner, HMONITOR display, const std::uint64_t launch) {
@@ -57,13 +54,9 @@ namespace platf::launch_reveal {
     if (!window) {
       return false;
     }
-    const auto start = policy::clock::now();
     DWORD pid = 0;
     // The handle of a closed window can come back for another program.
-    const bool open = GetWindowThreadProcessId(window, &pid) != 0 && pid == g_game_pid.load() && IsWindowVisible(window);
-    const auto spent = g_check_nanoseconds += std::chrono::nanoseconds(policy::clock::now() - start).count();
-    const auto checks = ++g_checks;
-    if (open) {
+    if (GetWindowThreadProcessId(window, &pid) != 0 && pid == g_game_pid.load() && IsWindowVisible(window)) {
       return false;
     }
     const auto next = next_game_window(g_game_pid, g_game_monitor);
@@ -75,8 +68,7 @@ namespace platf::launch_reveal {
       return false;
     }
     const bool covered = ::launch_splash::cover(g_game_launch);
-    BOOST_LOG(info) << "Launch reveal: " << (covered ? "hiding the screen: " : "") << "the application's window closed ("
-                    << checks << " checks, " << spent / static_cast<std::int64_t>(checks) << " ns each)";
+    BOOST_LOG(info) << "Launch reveal: " << (covered ? "hiding the screen: " : "") << "the application's window closed";
     return covered;
   }
 }  // namespace platf::launch_reveal
