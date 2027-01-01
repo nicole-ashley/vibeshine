@@ -25,7 +25,7 @@ namespace platf::launch_splash_renderer {
     using ::launch_splash::art::image_t;
 
     constexpr UINT maximum_artwork_side = 3840;
-    constexpr double message_size = 0.026;
+    using art::message_size;
     constexpr double hint_size = 0.021;
     constexpr std::size_t kept_canvases = 4;
 
@@ -154,8 +154,8 @@ namespace platf::launch_splash_renderer {
         const double size = height * canvas->name_height;
         const int strip = std::min(height, static_cast<int>(std::ceil(size * 2)));
         const int top = std::clamp(static_cast<int>(height * *canvas->name_y) - strip / 2, 0, height - strip);
-        const auto coverage = draw_text(imaging.get(), width, strip, {{scene.game, height * *canvas->name_y - top, size * 0.72, true, 1.0f}});
-        art::draw_name(*canvas, coverage, top, size * 0.72);
+        const auto coverage = draw_text(imaging.get(), width, strip, {{scene.game, height * *canvas->name_y - top, size * art::name_text_size, true, 1.0f}});
+        art::draw_name(*canvas, coverage, top, size * art::name_text_size);
       }
       return canvas;
     }

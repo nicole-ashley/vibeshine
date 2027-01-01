@@ -301,6 +301,20 @@ namespace {
     EXPECT_NEAR(pixel(canvas.picture, 0.0, 0.1)[2], 200, 2);
   }
 
+  TEST(LaunchSplashArt, TheSpinnerStandsHalfwayToTheMessage) {
+    // The cover ends at 70% of the height, and the capitals of the message start at 87.7%.
+    EXPECT_NEAR(art::compose({}, solid(600, 900, {200, 100, 50}), 1920, 1080).spinner_y, 0.789, 0.001);
+    const auto below_name = [](const art::canvas_t &canvas) {
+      const double baseline = *canvas.name_y + canvas.name_height * 0.72 * 0.41;
+      return std::pair {canvas.spinner_y - baseline, canvas.message_y - 0.026 * 0.29 - canvas.spinner_y};
+    };
+    for (const auto &image : {art::image_t {}, solid(1920, 1080, {200, 100, 50}), solid(64, 64, {200, 100, 50})}) {
+      const auto [above, below] = below_name(art::compose({}, image, 1920, 1080));
+      EXPECT_NEAR(above, below, 0.001);
+      EXPECT_GT(above, 0.03);
+    }
+  }
+
   TEST(LaunchSplashArt, HandlesTinyAndOddSizes) {
     for (const auto &image : {solid(1, 1, {9, 9, 9}), solid(3000, 1, {9, 9, 9}), solid(1, 3000, {9, 9, 9})}) {
       EXPECT_FALSE(art::compose({}, image, 33, 17).picture.empty());

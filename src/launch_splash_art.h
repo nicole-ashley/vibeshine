@@ -61,6 +61,11 @@ namespace launch_splash::art {
     bool glow {false};
   };
 
+  // Share of the canvas height.
+  constexpr double message_size = 0.026;
+  // Share of `name_height`.
+  constexpr double name_text_size = 0.72;
+
   /**
    * @brief Red, green and blue of the text on a canvas.
    */

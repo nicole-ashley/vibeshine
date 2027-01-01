@@ -470,6 +470,24 @@ namespace launch_splash::art {
     return from_hsv(best, 0.55, 0.16);
   }
 
+  namespace {
+    /**
+     * @brief Leave as much space above the spinner as below it.
+     * @param above Where the name or picture above it ends.
+     */
+    void center_spinner(canvas_t &canvas, const double above) {
+      // From the middle of a line of Segoe UI to the top of its capitals.
+      constexpr double capitals = 0.29;
+      canvas.spinner_y = (above + canvas.message_y - message_size * capitals) / 2;
+    }
+
+    void center_spinner_below_name(canvas_t &canvas) {
+      // From the middle of a line of Segoe UI to its baseline.
+      constexpr double baseline = 0.41;
+      center_spinner(canvas, *canvas.name_y + canvas.name_height * name_text_size * baseline);
+    }
+  }  // namespace
+
   canvas_t compose(const source_t &source, const image_t &image, const int width, const int height) {
     canvas_t canvas;
     canvas.picture = {width, height, std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
@@ -479,7 +497,7 @@ namespace launch_splash::art {
     if (kind == kind_e::none) {
       canvas.name_y = 0.46;
       canvas.name_height = 0.075;
-      canvas.spinner_y = 0.60;
+      center_spinner_below_name(canvas);
       canvas.dark_text = luminance(source.color) > 0.30;
       return canvas;
     }
@@ -491,6 +509,7 @@ namespace launch_splash::art {
       shade_bottom(canvas.picture, 0.52, source.chosen_by_user ? 0.65f : 0.80f);
       if (!source.chosen_by_user) {
         canvas.name_y = 0.72;
+        center_spinner_below_name(canvas);
       }
       return canvas;
     }
@@ -505,7 +524,7 @@ namespace launch_splash::art {
       const int w = std::max(1, static_cast<int>(std::lround(image.width * scale)));
       const int h = std::max(1, static_cast<int>(std::lround(image.height * scale)));
       draw(canvas.picture, resized(artwork, 0, 0, image.width, image.height, w, h), (width - w) / 2, static_cast<int>(height * 0.40) - h / 2);
-      canvas.spinner_y = 0.785;
+      center_spinner(canvas, 0.40 + h / 2.0 / height);
       canvas.glow = true;
       return canvas;
     }
@@ -525,7 +544,7 @@ namespace launch_splash::art {
     draw(canvas.picture, resized(artwork, 0, 0, image.width, image.height, w, h), (width - w) / 2, static_cast<int>(height * 0.38) - h / 2);
     canvas.name_y = 0.60;
     canvas.name_height = 0.06;
-    canvas.spinner_y = 0.73;
+    center_spinner_below_name(canvas);
     return canvas;
   }
 }  // namespace launch_splash::art
