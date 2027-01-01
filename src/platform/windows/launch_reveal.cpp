@@ -197,6 +197,29 @@ namespace platf::launch_reveal {
       return (style & WS_CAPTION) == WS_CAPTION && (style & WS_SYSMENU) != 0 && (style & (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) == 0;
     }
 
+    /**
+     * @brief Whether a window is a dialogue box that the player can answer.
+     *
+     * Some applications use a dialogue box without a title or buttons for a picture while they load.
+     */
+    bool is_message_box(const window_t &window) {
+      if (window.window_class != "#32770") {
+        return false;
+      }
+      if ((GetWindowLongPtrW(window.handle, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) {
+        return true;
+      }
+      bool button = false;
+      EnumChildWindows(window.handle, [](HWND child, LPARAM context) -> BOOL {
+        if (IsWindowVisible(child) && _stricmp(window_class(child).c_str(), "Button") == 0) {
+          *reinterpret_cast<bool *>(context) = true;
+          return FALSE;
+        }
+        return TRUE;
+      }, reinterpret_cast<LPARAM>(&button));
+      return button;
+    }
+
     bool is_part_of_windows(const std::string &exe) {
       std::array<wchar_t, MAX_PATH> windows {};
       const auto length = GetSystemWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size()));
@@ -536,7 +559,7 @@ namespace platf::launch_reveal {
           if (_stricmp(file_name(window.process.exe).c_str(), "WerFault.exe") == 0) {
             return true;
           }
-          return !window.process.matched_by.empty() && window.area.size() < policy::fullscreen_coverage && (window.window_class == "#32770" || window.area.size() >= policy::minimum_window_coverage);
+          return !window.process.matched_by.empty() && window.area.size() < policy::fullscreen_coverage && (is_message_box(window) || window.area.size() >= policy::minimum_window_coverage);
         });
         if (reveal_.update(observation) == policy::reveal_t::result_e::reveal) {
           return finish("the application has opened another window");
@@ -668,7 +691,7 @@ namespace platf::launch_reveal {
           store_since_ = now_;
         }
         track(dialog_since_, std::ranges::any_of(windows, [](const window_t &window) {
-                return !window.process.matched_by.empty() && (window.window_class == "#32770" || (window.area.size() < policy::fullscreen_coverage && blocks_its_owner(window.handle)));
+                return !window.process.matched_by.empty() && (is_message_box(window) || (window.area.size() < policy::fullscreen_coverage && blocks_its_owner(window.handle)));
               }),
               "the application shows a message box");
         // An older one is not about this launch.
