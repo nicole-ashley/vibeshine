@@ -584,4 +584,57 @@ namespace {
     EXPECT_EQ(observe(3s, game), reveal_t::result_e::waiting);
     EXPECT_EQ(observe(4s, game), reveal_t::result_e::reveal);
   }
+
+  // Two bars that swap places, over everything between `top` and `bottom`.
+  picture_t moving(picture_t picture, const int step, const int top, const int bottom) {
+    paint(picture, 0, top, 64, bottom, 120);
+    paint(picture, step % 2 * 32, top, step % 2 * 32 + 32, bottom, 200);
+    return picture;
+  }
+
+  /**
+   * @return When it counted as movement, or nothing within 12 seconds.
+   */
+  template<class T>
+  std::optional<clock::duration> moves_after(T &&picture_at, const bool possible = true) {
+    const auto start = clock::now();
+    movement_t movement;
+    for (auto time = 0ms; time <= 12s; time += 100ms) {
+      const auto picture = picture_at(time);
+      if (movement.update(start + time, &picture, possible)) {
+        return time;
+      }
+    }
+    return std::nullopt;
+  }
+
+  TEST(LaunchReveal, AFullScreenVideoNeedsNoWindow) {
+    const auto desktop = solid(64, 36, 30);
+    const auto video = [&](const std::chrono::milliseconds time) {
+      return time < 2s ? desktop : moving(desktop, static_cast<int>(time / 500ms), 0, 36);
+    };
+    EXPECT_EQ(moves_after(video), 2s + required_movement_time);
+    // A launcher or the desktop is in front.
+    EXPECT_FALSE(moves_after(video, false));
+  }
+
+  TEST(LaunchReveal, MovementOnPartOfTheDisplayIsNotAFullScreenVideo) {
+    const auto desktop = solid(64, 36, 30);
+    // The taskbar stays.
+    EXPECT_FALSE(moves_after([&](const std::chrono::milliseconds time) {
+      return moving(desktop, static_cast<int>(time / 500ms), 0, 34);
+    }));
+  }
+
+  TEST(LaunchReveal, AStillOrBrieflyMovingPictureIsNotAVideo) {
+    const auto desktop = solid(64, 36, 30);
+    EXPECT_FALSE(moves_after([&](const std::chrono::milliseconds time) {
+      return time < 2s ? desktop : solid(64, 36, 200);
+    }));
+    EXPECT_FALSE(moves_after([&](const std::chrono::milliseconds time) {
+      return moving(desktop, static_cast<int>(std::min(time, std::chrono::milliseconds(3s)) / 500ms), 0, 36);
+    }));
+    movement_t movement;
+    EXPECT_FALSE(movement.update(clock::now(), nullptr, true));
+  }
 }  // namespace

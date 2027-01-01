@@ -435,6 +435,15 @@ namespace platf::launch_reveal {
         return true;
       }
 
+      // Anything but the desktop, a launcher or an overlay.
+      bool application_may_be_in_front() {
+        const auto front = GetForegroundWindow();
+        const auto &[exe, package, matched_by] = process(content_process(front, window_class(front)));
+        const auto name = file_name(exe);
+        // The frame around a Store application is a part of Windows.
+        return policy::can_be_application(name, policy::store_name(name, package)) && (!is_part_of_windows(exe) || name == "ApplicationFrameHost.exe");
+      }
+
       bool on_streamed_display(HWND window) const {
         MONITORINFO monitor {};
         monitor.cbSize = sizeof(monitor);
@@ -539,6 +548,9 @@ namespace platf::launch_reveal {
         observation.frozen = frozen_since_.has_value();
         find_anti_cheat(observation);
         update_message(windows, observation.window_present);
+        if (movement_.update(now_, frame ? &frame->cells : nullptr, !observation.window_present && application_may_be_in_front())) {
+          return finish("the application cannot be found, but something fills the screen and moves");
+        }
         const auto previous = reveal_.state();
         const auto result = reveal_.update(observation);
         if (reveal_.state() != previous) {
@@ -940,6 +952,7 @@ namespace platf::launch_reveal {
       std::optional<policy::clock::time_point> likely_dialog_since_;
       std::optional<policy::clock::time_point> idle_since_;
       policy::stillness_t stillness_;
+      policy::movement_t movement_;
       policy::quietness_t quietness_;
       HWND prompt_window_ {};
       bool prompt_logged_ {false};

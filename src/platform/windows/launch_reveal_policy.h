@@ -270,6 +270,34 @@ namespace platf::launch_reveal::policy {
     std::optional<clock::time_point> since_;
   };
 
+  // Share of the display that must move to count as movement, and how often it has to.
+  constexpr double minimum_movement = 0.05;
+  constexpr std::chrono::milliseconds movement_pause {1500};
+  constexpr std::chrono::seconds required_movement_time {4};
+  // A maximised launcher changes most of the display too, but leaves the taskbar.
+  constexpr double minimum_filled = 0.50;
+  constexpr double minimum_filled_edge = 0.20;
+
+  /**
+   * @brief Whether something fills the display and keeps moving, such as a video.
+   *
+   * For applications whose window cannot be found. Judges by the picture alone.
+   */
+  class movement_t {
+  public:
+    /**
+     * @param picture The newest picture of the display, if any. The first one shows what was there before.
+     * @param possible Whether the program in front can be the application.
+     */
+    bool update(clock::time_point now, const picture_t *picture, bool possible);
+
+  private:
+    picture_t before_;
+    picture_t moved_;
+    clock::time_point moved_at_ {};
+    std::optional<clock::time_point> since_;
+  };
+
   /**
    * @brief What a process has used since it started.
    */

@@ -290,6 +290,34 @@ namespace platf::launch_reveal::policy {
     return since_;
   }
 
+  bool movement_t::update(const clock::time_point now, const picture_t *picture, const bool possible) {
+    if (!picture || !picture->valid()) {
+      return false;
+    }
+    if (!before_.valid()) {
+      before_ = *picture;
+      moved_ = *picture;
+      return false;
+    }
+    // Compared with the last picture that moved, so that slow changes count too.
+    const bool moved = changed_share(moved_, *picture, {}).value_or(1) >= minimum_movement;
+    if (moved) {
+      moved_ = *picture;
+      moved_at_ = now;
+    }
+    const auto changed = [&](const area_t &area, const double share) {
+      return changed_share(before_, *picture, area).value_or(0) >= share;
+    };
+    const bool fills = changed({}, minimum_filled) && changed({0, 0, 1, 0.05}, minimum_filled_edge) && changed({0, 0.95, 1, 1}, minimum_filled_edge) &&
+                       changed({0, 0, 0.05, 1}, minimum_filled_edge) && changed({0.95, 0, 1, 1}, minimum_filled_edge);
+    if (!possible || !fills || now - moved_at_ > movement_pause) {
+      since_.reset();
+    } else if (!since_) {
+      since_ = now;
+    }
+    return since_ && now - *since_ >= required_movement_time;
+  }
+
   void quietness_t::update(const clock::time_point now, std::map<std::uint32_t, usage_t> processes) {
     if (!last_ || now <= *last_) {
       last_ = now;
