@@ -2,7 +2,11 @@
  * @file src/platform/windows/user_files.cpp
  * @brief Reads files whose paths come from the signed-in user.
  */
+// winsock2.h must come before anything that includes windows.h
+// clang-format off
+#include <winsock2.h>
 #include "user_files.h"
+// clang-format on
 
 #include "foreground_app.h"
 #include "src/platform/common.h"
