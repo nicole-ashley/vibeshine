@@ -71,11 +71,11 @@
   #include "platform/windows/ipc/misc_utils.h"
   #include "platform/windows/launch_reveal.h"
   #include "platform/windows/launch_splash_renderer.h"
+  #include "platform/windows/launch_splash_start.h"
   #include "platform/windows/lossless_scaling_paths.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/playnite_integration.h"
   #include "platform/windows/virtual_display_cleanup.h"
-  #include "steam_artwork.h"
   #include "tools/playnite_launcher/focus_utils.h"
   #include "tools/playnite_launcher/lossless_scaling.h"
 
@@ -2139,73 +2139,6 @@ namespace proc {
   }
 #endif
 
-#ifdef _WIN32
-  platf::launch_reveal::target_t proc_t::show_launch_splash() {
-    launch_splash::remove();
-    platf::launch_reveal::target_t target {
-      .name = _app.name,
-      .playnite_id = _app.playnite_id,
-      .install_dir = _app.steam_install_dir,
-      .any_window = _app.launch_splash_any_window,
-    };
-    const launch_splash::app_settings_t app_settings {_app.launch_splash, _app.launch_splash_image, _app.launch_splash_color, _app.launch_splash_hide_name};
-    const launch_splash::global_settings_t global_settings {config::launch_splash.enabled, config::launch_splash.image, config::launch_splash.image_always, config::launch_splash.color};
-    const bool launches_something = !_app.playnite_id.empty() || !_app.cmd.empty() || !_app.detached.empty();
-    if (!launches_something || !launch_splash::has_splash(app_settings, global_settings) || platf::dxgi::is_secure_desktop_active()) {
-      return target;
-    }
-    std::string cover;
-    if (!launch_splash::art::is_placeholder(_app.image_path)) {
-      cover = validate_app_image_path(_app.image_path);
-      if (cover == DEFAULT_APP_IMAGE_PATH) {
-        cover.clear();
-      }
-    }
-    std::string steam_hero;
-    auto steam_app_id = launch_splash::parse_steam_id(_app.steam_id);
-    if (steam_app_id == 0 && _app.playnite_id.empty()) {
-      // An application that was added by hand can start a Steam game too.
-      steam_app_id = launch_splash::steam_app_id(_app.cmd, _app.detached);
-      try {
-        if (const auto game = platf::steam::find_installed(steam_app_id)) {
-          platf::steam::artwork::cache_hero(*game, platf::appdata());
-          target.install_dir = platf::dxgi::wide_to_utf8(game->install_dir.wstring());
-        }
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "Launch splash: could not look up Steam game " << steam_app_id << ": " << e.what();
-      }
-    }
-    if (platf::steam::is_shortcut(steam_app_id)) {
-      try {
-        target.shortcut_program = platf::dxgi::wide_to_utf8(platf::steam::shortcut_program(steam_app_id).wstring());
-      } catch (const std::exception &e) {
-        BOOST_LOG(warning) << "Launch splash: could not look up Steam shortcut " << steam_app_id << ": " << e.what();
-      }
-    }
-    if (steam_app_id != 0) {
-      const auto hero = platf::steam::artwork::hero_cache_path(platf::appdata(), steam_app_id);
-      std::error_code ec;
-      if (std::filesystem::is_regular_file(hero, ec)) {
-        steam_hero = platf::dxgi::wide_to_utf8(hero.wstring());
-      }
-    }
-    auto source = launch_splash::choose_source(app_settings, global_settings, {_app.playnite_background_path, steam_hero, cover, _app.playnite_icon_path});
-    const std::filesystem::path locales {SUNSHINE_ASSETS_DIR "/web/v2/assets/locale"};
-    target.launch = launch_splash::show({_app.name, std::move(*source), launch_splash::load_texts(locales, config::sunshine.locale)});
-    if (const auto frame = launch_splash::current()) {
-      // The stream's own size is usually that of the display too.
-      const auto width = util::from_view(_env["SUNSHINE_CLIENT_WIDTH"].to_string());
-      const auto height = util::from_view(_env["SUNSHINE_CLIENT_HEIGHT"].to_string());
-      // Clients can ask for any size, but no encoder goes beyond this.
-      constexpr auto maximum_side = 8192;
-      if (width > 0 && height > 0 && width <= maximum_side && height <= maximum_side) {
-        platf::launch_splash_renderer::prepare_canvas(*frame, static_cast<int>(width), static_cast<int>(height));
-      }
-    }
-    return target;
-  }
-#endif
-
   int proc_t::launch_app_commands(bool stream_lifecycle_lock_held, bool config_read_gate_held) {
     std::error_code ec;
     // Executed when returning from function
@@ -2214,7 +2147,8 @@ namespace proc {
     });
 
 #ifdef _WIN32
-    auto launch_target = show_launch_splash();
+    // The stream's own size is usually that of the display too.
+    auto launch_target = platf::launch_splash_start::show(_app, util::from_view(_env["SUNSHINE_CLIENT_WIDTH"].to_string()), util::from_view(_env["SUNSHINE_CLIENT_HEIGHT"].to_string()));
     std::unordered_set<DWORD> lossless_baseline_pids;
     bool lossless_monitor_started = false;
     std::string lossless_install_dir_hint;

@@ -150,6 +150,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/launch_splash_canvases.h"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_canvases.cpp"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_input.h"
+        "${CMAKE_SOURCE_DIR}/src/launch_splash_packets.h"
+        "${CMAKE_SOURCE_DIR}/src/launch_splash_packets.cpp"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_scene.h"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_scene.cpp"
         "${CMAKE_SOURCE_DIR}/src/launch_splash_software.h"

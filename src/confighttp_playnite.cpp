@@ -44,7 +44,8 @@
   #include "src/platform/windows/ipc/misc_utils.h"
   #include "src/platform/windows/playnite_integration.h"
   #include "src/platform/windows/playnite_plugin_migration.h"
-  #include "src/platform/windows/playnite_sync.h"
+  #include "src/platform/windows/playnite_backgrounds.h"
+  #include "src/platform/windows/playnite_sync_policy.h"
   #include "state_storage.h"
 
   // Windows headers

@@ -43,10 +43,6 @@ namespace VDISPLAY {
   enum class DRIVER_SELECTION;
 }
 
-namespace platf::launch_reveal {
-  struct target_t;
-}
-
 #endif
 
 namespace bp = boost_process_shim;
@@ -172,10 +168,6 @@ namespace proc {
     int running_locked();
     friend void refresh(const std::string &file_name);
     catalog::state_view_t catalog_state();
-#ifdef _WIN32
-    // Without a splash, the result has no launch.
-    platf::launch_reveal::target_t show_launch_splash();
-#endif
     int launch_app_commands(bool stream_lifecycle_lock_held, bool config_read_gate_held = false);
 #if defined(_WIN32) || defined(__linux__)
     void run_steam_big_picture(platf::steam::stream_ui::action action);
