@@ -29,7 +29,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <propsys.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <thread>
 #include <vector>
 
@@ -52,6 +54,8 @@ namespace platf::launch_reveal {
     constexpr int detection_width = 64;
     // PACKAGE_FULL_NAME_MAX_LENGTH plus the terminator; MinGW does not define it.
     constexpr std::size_t package_name_length = 128;
+    // The window around a Store application. It belongs to ApplicationFrameHost.exe.
+    constexpr std::string_view store_frame_class = "ApplicationFrameWindow";
 
     struct frame_t {
       policy::clock::time_point time;
@@ -231,7 +235,7 @@ namespace platf::launch_reveal {
     DWORD content_process(HWND window, const std::string &name) {
       DWORD host = 0;
       GetWindowThreadProcessId(window, &host);
-      if (name != "ApplicationFrameWindow") {
+      if (name != store_frame_class) {
         return host;
       }
       std::pair<DWORD, DWORD> search {host, host};
@@ -250,6 +254,27 @@ namespace platf::launch_reveal {
     }
 
     /**
+     * @brief The application that a window belongs to (`Name_Publisher!Application`), or an empty string.
+     *
+     * Full-screen Store applications are not inside their frame window, but the frame still says whose it is.
+     */
+    std::string application_id(HWND window) {
+      // PKEY_AppUserModel_ID, which MinGW only declares.
+      constexpr PROPERTYKEY key {{0x9F4C2855, 0x9F79, 0x4B39, {0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3}}, 5};
+      winrt::com_ptr<IPropertyStore> properties;
+      if (FAILED(SHGetPropertyStoreForWindow(window, __uuidof(IPropertyStore), properties.put_void()))) {
+        return {};
+      }
+      PROPVARIANT value {};
+      std::string result;
+      if (SUCCEEDED(properties->GetValue(key, &value)) && value.vt == VT_LPWSTR && value.pwszVal) {
+        result = utf_utils::to_utf8(value.pwszVal);
+      }
+      PropVariantClear(&value);
+      return result;
+    }
+
+    /**
      * @brief Windows of Store applications that `EnumWindows` leaves out, as it does while they fill the screen.
      */
     std::vector<HWND> unlisted_windows(const std::vector<HWND> &listed) {
@@ -260,14 +285,23 @@ namespace platf::launch_reveal {
         }
       };
       add(GetForegroundWindow());
-      for (const auto *name : {L"ApplicationFrameWindow", L"Windows.UI.Core.CoreWindow"}) {
-        HWND window = nullptr;
-        // The order can change meanwhile, so this could go round in circles.
-        for (int i = 0; i < 1000 && (window = FindWindowExW(nullptr, window, name, nullptr)); ++i) {
-          add(window);
-        }
+      HWND window = nullptr;
+      // The order can change meanwhile, so this could go round in circles.
+      for (int i = 0; i < 1000 && (window = FindWindowExW(nullptr, window, L"ApplicationFrameWindow", nullptr)); ++i) {
+        add(window);
       }
       return result;
+    }
+
+    std::vector<DWORD> process_ids() {
+      std::vector<DWORD> ids(4096);
+      DWORD bytes = 0;
+      if (!EnumProcesses(ids.data(), static_cast<DWORD>(ids.size() * sizeof(DWORD)), &bytes)) {
+        return {};
+      }
+      ids.resize(bytes / sizeof(DWORD));
+      std::erase(ids, 0);
+      return ids;
     }
 
     class watcher_t {
@@ -288,6 +322,13 @@ namespace platf::launch_reveal {
 
     private:
       void run(const std::stop_token stop) {
+        // Reading whose window it is needs COM.
+        const bool initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        const auto leave = util::fail_guard([initialized] {
+          if (initialized) {
+            CoUninitialize();
+          }
+        });
         // A shortcut to a store or to Playnite only passes the launch on.
         if (const auto name = file_name(target_.shortcut_program); policy::can_be_application(name, policy::store_name(name, {}))) {
           shortcut_dir_ = target_.shortcut_program.substr(0, target_.shortcut_program.size() - name.size());
@@ -345,7 +386,7 @@ namespace platf::launch_reveal {
         if (phase_ == phase_e::launching && !game_window_) {
           const auto front = GetForegroundWindow();
           const auto name = window_class(front);
-          log(std::format("no window of the application was found; in front: {} [class {}]", file_name(process(content_process(front, name)).exe), name));
+          log(std::format("no window of the application was found; in front: {} [class {}, application ID \"{}\"]", file_name(process(content_process(front, name)).exe), name, application_id(front)));
         }
         phase_ = phase_e::playing;
         g_watching = false;
@@ -412,7 +453,7 @@ namespace platf::launch_reveal {
        * @return Whether it did.
        */
       bool adopt_unknown_window(const std::vector<window_t> &windows) {
-        if (!adopted_exe_.empty() || std::ranges::any_of(windows, [](const window_t &window) {
+        if (!adopted_exe_.empty() || adopted_frame_ || std::ranges::any_of(windows, [](const window_t &window) {
               return !window.process.matched_by.empty() && window.area.size() >= policy::minimum_window_coverage;
             })) {
           return false;
@@ -422,16 +463,22 @@ namespace platf::launch_reveal {
           const auto &[exe, package, matched_by] = window->process;
           const auto name = file_name(exe);
           const bool eligible = !window->passive && matched_by.empty() && on_streamed_display(window->handle) &&
-                                policy::can_be_application(name, policy::store_name(name, package)) && !is_part_of_windows(exe);
+                                policy::can_be_application(name, policy::store_name(name, package)) && (!is_part_of_windows(exe) || window->window_class == store_frame_class);
           unknown.push_back({window->area.size(), is_covered(windows, window), eligible, known_windows_.at(window->handle).time});
         }
         const auto index = policy::window_to_adopt(unknown, start_, now_);
         if (!index) {
           return false;
         }
-        adopted_exe_ = windows[*index].process.exe;
+        const auto &window = windows[*index];
+        // All Store applications share one program for their frames.
+        if (window.window_class == store_frame_class && is_part_of_windows(window.process.exe)) {
+          adopted_frame_ = window.handle;
+        } else {
+          adopted_exe_ = window.process.exe;
+        }
         processes_.clear();
-        log(std::format("no window is known to belong to the application, so watching {}", file_name(adopted_exe_)));
+        log(std::format("no window is known to belong to the application, so watching {} [class {}]", file_name(window.process.exe), window.window_class));
         return true;
       }
 
@@ -710,14 +757,8 @@ namespace platf::launch_reveal {
 
       std::map<std::uint32_t, policy::usage_t> read_usage() {
         std::map<std::uint32_t, policy::usage_t> result;
-        std::vector<DWORD> ids(4096);
-        DWORD bytes = 0;
-        if (!EnumProcesses(ids.data(), static_cast<DWORD>(ids.size() * sizeof(DWORD)), &bytes)) {
-          return result;
-        }
-        ids.resize(bytes / sizeof(DWORD));
-        for (const auto pid : ids) {
-          if (pid != 0 && !process(pid).matched_by.empty()) {
+        for (const auto pid : process_ids()) {
+          if (!process(pid).matched_by.empty()) {
             if (const auto usage = launch_reveal::read_usage(pid)) {
               result.emplace(pid, *usage);
             }
@@ -813,6 +854,11 @@ namespace platf::launch_reveal {
         usable_dir_ = path.has_relative_path() ? install_dir : std::string {};
         resolved_dir_ = usable_dir_.empty() ? std::string {} : resolved_directory(install_dir);
         package_name_ = usable_dir_.empty() ? std::string {} : read_package_name(path);
+        if (package_name_.empty() && path.parent_path().filename() == L"WindowsApps") {
+          // These folders are called Name_Version_Architecture_Resource_Publisher.
+          const auto folder = utf_utils::to_utf8(path.filename().wstring());
+          package_name_ = folder.substr(0, folder.find('_'));
+        }
       }
 
       process_t identify(const DWORD pid) {
@@ -846,6 +892,24 @@ namespace platf::launch_reveal {
           result.matched_by = "new full-screen window";
         }
         return result;
+      }
+
+      /**
+       * @brief Recognise the application's frame window when the application is not inside it.
+       */
+      void identify_frame(window_t &window) {
+        if (window.handle != adopted_frame_ && !policy::package_has_name(application_id(window.handle), package_name_)) {
+          return;
+        }
+        // The frame outlives the application, so the process is needed too.
+        for (const auto pid : process_ids()) {
+          if (const auto &candidate = process(pid); !candidate.matched_by.empty()) {
+            window.pid = pid;
+            window.process = candidate;
+            break;
+          }
+        }
+        window.process.matched_by = window.handle == adopted_frame_ ? "new full-screen window" : "application ID of the window";
       }
 
       /**
@@ -888,6 +952,9 @@ namespace platf::launch_reveal {
         // "Ghost" is the stand-in that Windows shows over a frozen window.
         window.passive = (style & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 || window.window_class == "Progman" || window.window_class == "WorkerW" || window.window_class == "Ghost";
         window.process = process(window.pid);
+        if (window.window_class == store_frame_class && window.process.matched_by.empty()) {
+          identify_frame(window);
+        }
         return window;
       }
 
@@ -905,7 +972,7 @@ namespace platf::launch_reveal {
         for (const auto handle : unlisted_windows(handles)) {
           auto window = inspect(handle, display);
           // Windows keeps some of its own there, and they cover nothing.
-          if (window && (!window->process.matched_by.empty() || (handle == GetForegroundWindow() && !is_part_of_windows(window->process.exe)))) {
+          if (window && (!window->process.matched_by.empty() || (handle == GetForegroundWindow() && (window->window_class == store_frame_class || !is_part_of_windows(window->process.exe))))) {
             windows.push_back(std::move(*window));
           }
         }
@@ -963,6 +1030,7 @@ namespace platf::launch_reveal {
       std::string shortcut_dir_;
       std::string exe_;
       std::string adopted_exe_;
+      HWND adopted_frame_ {};
       std::string usable_dir_;
       std::string resolved_dir_;
       std::string package_name_;

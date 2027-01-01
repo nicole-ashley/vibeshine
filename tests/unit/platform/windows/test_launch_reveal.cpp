@@ -65,6 +65,9 @@ namespace {
     EXPECT_TRUE(package_has_name("studio.game_1.2.3.0_x64__abc", "Studio.Game"));
     EXPECT_FALSE(package_has_name("Studio.GameTools_1.2.3.0_x64__abc", "Studio.Game"));
     EXPECT_FALSE(package_has_name("Studio.Game_1.2.3.0_x64__abc", ""));
+    // Application IDs of windows start in the same way.
+    EXPECT_TRUE(package_has_name("Studio.Game_abc!App", "Studio.Game"));
+    EXPECT_FALSE(package_has_name("", "Studio.Game"));
   }
 
   TEST(LaunchReveal, ClassifiesWhyAWindowCannotRevealYet) {
