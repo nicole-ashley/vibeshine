@@ -334,6 +334,8 @@ namespace {
   TEST_F(LaunchSplashCanvases, AnotherSizeUsesTheArtworkThatIsAlreadyRead) {
     canvases.prepare(1, scene, 64, 36);
     EXPECT_EQ(canvases.get(1, scene, 32, 18)->picture.width, 32);
+    // Waits for the prepared picture, which is made on another thread.
+    EXPECT_EQ(canvases.get(1, scene, 64, 36)->picture.width, 64);
     EXPECT_EQ(loads, 1);
     EXPECT_EQ(compositions, 2);
   }
