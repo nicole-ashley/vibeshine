@@ -105,6 +105,17 @@ namespace {
     EXPECT_FALSE(splash.holds_input(start + hard_limit));
   }
 
+  TEST(LaunchSplash, DoesNotComeBackWhenItIsRevealedTooLate) {
+    const auto start = clock::now();
+    splash_t splash {1, {}, start};
+    splash.mark_drawn(start);
+    EXPECT_FALSE(splash.reveal(start + hard_limit));
+    EXPECT_FALSE(splash.reveal(start + hard_limit + 1s));
+    EXPECT_FALSE(splash.frame(start + hard_limit + 1s));
+    EXPECT_TRUE(splash.cover(start + hard_limit + 2s));
+    EXPECT_TRUE(splash.reveal(start + hard_limit + 3s));
+  }
+
   TEST(LaunchSplash, SpinnerAppearsAfterADelayAndTurns) {
     const auto start = clock::now();
     const auto splash = drawn_splash(start);
@@ -160,6 +171,19 @@ namespace {
     EXPECT_FALSE(repeat.pressed);
     EXPECT_FALSE(filter.press(1, false, false).forward);
     EXPECT_TRUE(filter.press(1, true, false).forward);
+  }
+
+  TEST(LaunchSplash, CancelledFingersAreNotSwallowedAgain) {
+    input_filter_t filter;
+    for (const auto id : {1, 10, 19, 20}) {
+      EXPECT_FALSE(filter.press(id, true, true).forward);
+    }
+    filter.cancel(10, 19);
+    EXPECT_TRUE(filter.press(10, true, false).forward);
+    EXPECT_TRUE(filter.press(19, true, false).forward);
+    // Other kinds of input are still held down.
+    EXPECT_TRUE(filter.swallowed(1));
+    EXPECT_TRUE(filter.swallowed(20));
   }
 
   TEST(LaunchSplash, ReleasesAKeyThatTheHostAlreadyHolds) {

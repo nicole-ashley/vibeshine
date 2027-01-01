@@ -2550,6 +2550,11 @@ namespace proc {
     }
 
     _app_launch_time = std::chrono::steady_clock::now();
+#ifdef _WIN32
+    if (has_trackable_running_app()) {
+      platf::launch_reveal::set_launched_program(_process ? static_cast<DWORD>(_process.id()) : 0, _process_group ? (HANDLE) _process_group.native_handle() : nullptr);
+    }
+#endif
 
     fg.disable();
 
@@ -2712,6 +2717,9 @@ namespace proc {
                            << " process tree remained untrackable after the 15 second launch window;"
                               " retaining detached streaming behavior.";
         placebo = true;
+#ifdef _WIN32
+        platf::launch_reveal::forget_launched_program();
+#endif
         return _app_id;
       }
       // The tracked game has exited. Let the normal cleanup path run below.
@@ -2731,6 +2739,9 @@ namespace proc {
       BOOST_LOG(info) << "Adjust this behavior in the Applications tab or apps.json if this is not what you want."sv;
       BOOST_LOG(info) << "Playnite launch path complete; treating app as placebo (status-driven).";
       placebo = true;
+#ifdef _WIN32
+      platf::launch_reveal::forget_launched_program();
+#endif
       return _app_id;
     }
 

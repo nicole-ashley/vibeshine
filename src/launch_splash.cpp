@@ -72,7 +72,7 @@ namespace launch_splash {
   }
 
   bool splash_t::reveal(const clock::time_point now) {
-    if (revealed_) {
+    if (!showing(now)) {
       return false;
     }
     revealed_ = now;

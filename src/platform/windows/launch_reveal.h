@@ -36,6 +36,17 @@ namespace platf::launch_reveal {
   void begin(target_t target);
 
   /**
+   * @brief Tell which program the host itself started, for applications that nothing else identifies.
+   * @param job The program's job object. Not kept: this makes its own handle.
+   */
+  void set_launched_program(DWORD pid, HANDLE job);
+
+  /**
+   * @brief Stop counting that program as the application, such as when it only passed the launch on.
+   */
+  void forget_launched_program();
+
+  /**
    * @brief Stop watching because the application ends. Hides the screen if it was still open.
    */
   void end();

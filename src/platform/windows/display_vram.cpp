@@ -663,7 +663,8 @@ namespace platf::dxgi {
     int convert(platf::img_t &img_base, platf::converted_frame_t &converted, bool splash_allowed) {
       converted = {};
       auto splash_frame = splash_allowed ? ::launch_splash::current() : std::nullopt;
-      if (!splash_frame && splash_visible) {
+      const bool splash_ended = !splash_frame && splash_visible;
+      if (splash_ended) {
         end_splash();
       }
 
@@ -759,8 +760,7 @@ namespace platf::dxgi {
         std::uint64_t frame_qpc = 0;
         const bool record_readable = img.direct_frame_record->read(frame_id, frame_qpc);
         const auto direct_frame = wgc_policy::classify_direct_frame(direct_frame_cursor, record_readable, img.direct_frame_record->generation(), frame_id);
-        // The splash moves even when the captured picture does not.
-        if (direct_frame != wgc_policy::direct_frame_e::convert && !splash_frame) {
+        if (wgc_policy::skips_direct_frame(direct_frame, splash_frame.has_value(), splash_ended)) {
           if (direct_frame == wgc_policy::direct_frame_e::unreadable) {
             // Without the record this device cannot tell which frame it holds.
             // Skip it like a repeat; the stuck state stays visible in the log.

@@ -619,6 +619,7 @@ namespace platf::launch_reveal {
   void begin(target_t target) {
     std::lock_guard lock(g_watcher_mutex);
     g_watcher.reset();
+    forget_launched_program();
     forget_game_window();
     forget_frame();
     const auto launch = target.launch;
@@ -635,6 +636,7 @@ namespace platf::launch_reveal {
   void end() {
     std::lock_guard lock(g_watcher_mutex);
     g_watcher.reset();
+    forget_launched_program();
     cover_if_open();
   }
 }  // namespace platf::launch_reveal

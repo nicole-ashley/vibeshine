@@ -375,6 +375,17 @@ TEST(WgcDirectEncoderInput, UnreadableFrameRecordSkipsTheFrameAndKeepsTheCursor)
   EXPECT_EQ(classify_direct_frame(cursor, true, 1, 8), direct_frame_e::convert);
 }
 
+TEST(WgcDirectEncoderInput, ALaunchSplashNeedsRepeatedFramesToo) {
+  using platf::dxgi::wgc_policy::direct_frame_e;
+  using platf::dxgi::wgc_policy::skips_direct_frame;
+  EXPECT_FALSE(skips_direct_frame(direct_frame_e::convert, false, false));
+  EXPECT_TRUE(skips_direct_frame(direct_frame_e::repeat, false, false));
+  EXPECT_TRUE(skips_direct_frame(direct_frame_e::unreadable, false, false));
+  EXPECT_FALSE(skips_direct_frame(direct_frame_e::repeat, true, false));
+  // The encoder's output still shows the last picture of the splash.
+  EXPECT_FALSE(skips_direct_frame(direct_frame_e::repeat, false, true));
+}
+
 TEST(WgcDirectEncoderInput, RestartedHelperRestartsFrameIds) {
   using platf::dxgi::wgc_policy::direct_frame_cursor_t;
   using platf::dxgi::wgc_policy::take_direct_frame;

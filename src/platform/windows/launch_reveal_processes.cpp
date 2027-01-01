@@ -6,7 +6,7 @@
 
 #include "foreground_app.h"
 #include "playnite_integration.h"
-#include "src/process.h"
+#include "src/logging.h"
 #include "tools/playnite_launcher/focus_utils.h"
 #include "utf_utils.h"
 
@@ -15,6 +15,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <psapi.h>
 #include <winrt/base.h>
 
@@ -22,6 +23,17 @@ namespace platf::launch_reveal {
   namespace {
     // PACKAGE_FULL_NAME_MAX_LENGTH plus the terminator; MinGW does not define it.
     constexpr std::size_t package_name_length = 128;
+
+    // Set by the thread that launches the application and read by the watcher.
+    std::mutex g_launched_mutex;
+    DWORD g_launched_pid {0};
+    winrt::handle g_launched_job;
+
+    bool is_launched_program(const DWORD pid, HANDLE process) {
+      std::lock_guard lock(g_launched_mutex);
+      BOOL in_job = FALSE;
+      return (pid != 0 && pid == g_launched_pid) || (process && g_launched_job && IsProcessInJob(process, g_launched_job.get(), &in_job) && in_job);
+    }
 
     // Follows the links between WindowsApps and the folder a Store game is really in.
     std::string resolved_directory(const std::string &path) {
@@ -75,6 +87,20 @@ namespace platf::launch_reveal {
       return ids;
     }
   }  // namespace
+
+  void set_launched_program(const DWORD pid, HANDLE job) {
+    winrt::handle own;
+    if (job && !DuplicateHandle(GetCurrentProcess(), job, GetCurrentProcess(), own.put(), JOB_OBJECT_QUERY, FALSE, 0)) {
+      BOOST_LOG(warning) << "Launch reveal: could not open the job of the launched program: " << GetLastError();
+    }
+    std::lock_guard lock(g_launched_mutex);
+    g_launched_pid = pid;
+    g_launched_job = std::move(own);
+  }
+
+  void forget_launched_program() {
+    set_launched_program(0, nullptr);
+  }
 
   std::string file_name(const std::string &path) {
     const auto slash = path.find_last_of("\\/");
@@ -132,7 +158,8 @@ namespace platf::launch_reveal {
     std::wstring path;
     playnite_launcher::focus::get_process_image_path(pid, path);
     result.exe = utf_utils::to_utf8(path);
-    if (winrt::handle process {OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)}) {
+    const winrt::handle process {OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
+    if (process) {
       std::array<wchar_t, package_name_length> name {};
       auto length = static_cast<UINT32>(name.size());
       if (GetPackageFullName(process.get(), &length, name.data()) == ERROR_SUCCESS) {
@@ -150,7 +177,7 @@ namespace platf::launch_reveal {
       result.matched_by = "Store package";
     } else if (expected.size() > 4 && _stricmp(expected.c_str() + expected.size() - 4, ".exe") == 0 && foreground_app::path_equal_or_basename_match(expected, result.exe)) {
       result.matched_by = "program name";
-    } else if (target_.playnite_id.empty() && target_.install_dir.empty() && proc::proc.running_app_contains_pid(pid)) {
+    } else if (target_.playnite_id.empty() && target_.install_dir.empty() && is_launched_program(pid, process.get())) {
       result.matched_by = "launched process";
     } else if (foreground_app::path_is_under_directory(result.exe, shortcut_dir_)) {
       result.matched_by = "folder of the Steam shortcut";

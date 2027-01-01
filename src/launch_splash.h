@@ -101,7 +101,7 @@ namespace launch_splash {
     void set_message(message_e message, std::string_view store);
 
     /**
-     * @brief Fade to the application. Later calls have no effect.
+     * @brief Fade to the application. Has no effect once the splash has been revealed or has timed out.
      * @return Whether this call started the fade.
      */
     bool reveal(clock::time_point now);

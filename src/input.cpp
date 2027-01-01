@@ -13,6 +13,7 @@ extern "C" {
 #include <bitset>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <list>
 #include <thread>
 #include <unordered_map>
@@ -1994,7 +1995,9 @@ namespace input {
 
     auto &filter = input.splash_filter;
     const bool held = launch_splash::holds_input();
-    const auto contact = [&](const std::uint64_t id, const std::uint8_t event) -> input_filter_t::verdict_t {
+    // `source` leaves room for the 32 bits of the pointer.
+    const auto contact = [&](const std::uint64_t source, const std::uint32_t pointer, const std::uint8_t event) -> input_filter_t::verdict_t {
+      const auto id = source | pointer;
       switch (event) {
         case LI_TOUCH_EVENT_DOWN:
           return filter.press(id, true, held);
@@ -2005,6 +2008,9 @@ namespace input {
           return {!filter.swallowed(id), false};
         case LI_TOUCH_EVENT_HOVER:
           return filter.momentary(held);
+        case LI_TOUCH_EVENT_CANCEL_ALL:
+          filter.cancel(source, source | std::numeric_limits<std::uint32_t>::max());
+          return {};
         default:
           return {};
       }
@@ -2034,17 +2040,16 @@ namespace input {
       case SS_TOUCH_MAGIC:
         {
           const auto *packet = (PSS_TOUCH_PACKET) payload;
-          verdict = contact(touch | util::endian::little(packet->pointerId), packet->eventType);
+          verdict = contact(touch, util::endian::little(packet->pointerId), packet->eventType);
           break;
         }
       case SS_PEN_MAGIC:
-        verdict = contact(pen, ((PSS_PEN_PACKET) payload)->eventType);
+        verdict = contact(pen, 0, ((PSS_PEN_PACKET) payload)->eventType);
         break;
       case SS_CONTROLLER_TOUCH_MAGIC:
         {
           const auto *packet = (PSS_CONTROLLER_TOUCH_PACKET) payload;
-          const auto id = touchpad | (static_cast<std::uint64_t>(packet->controllerNumber) << 32) | util::endian::little(packet->pointerId);
-          verdict = contact(id, packet->eventType);
+          verdict = contact(touchpad | (static_cast<std::uint64_t>(packet->controllerNumber) << 32), util::endian::little(packet->pointerId), packet->eventType);
           // Fingers rest on touchpads, so only a click of the pad counts as a press.
           verdict.pressed = false;
           break;

@@ -52,6 +52,13 @@ namespace launch_splash {
     }
 
     /**
+     * @brief Everything with an ID from `first` to `last` was let go at once. The host should hear about it too.
+     */
+    void cancel(const std::uint64_t first, const std::uint64_t last) {
+      swallowed_.erase(swallowed_.lower_bound(first), swallowed_.upper_bound(last));
+    }
+
+    /**
      * @brief Something without a release, such as scrolling or text.
      */
     static verdict_t momentary(const bool held) {
