@@ -172,6 +172,12 @@ namespace pyrowave::host {
         if (params.framing == policy::framing_e::records) {
           frame_framing.max_frame_bytes = budget.bytes_per_frame();
         }
+        if (params.launch_splash) {
+          // The capture must not wait for the artwork while the frame is in use.
+          if (const auto frame = ::launch_splash::current()) {
+            splash_renderer.prepare_artwork(core->device(), *frame, display->width, display->height);
+          }
+        }
         const auto result = core->encode(source, budget.bytes_per_frame(), frame_framing, out, &stats);
         if (params.launch_splash) {
           reveal_tap.publish(context.Get(), {display->offset_x, display->offset_y, display->offset_x + display->width, display->offset_y + display->height}, display_turns());

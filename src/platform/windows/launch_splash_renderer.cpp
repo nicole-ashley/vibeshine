@@ -334,6 +334,10 @@ namespace platf::launch_splash_renderer {
     const bool sideways = turns % 2 != 0;
     const auto width = static_cast<int>(sideways ? surface.height : surface.width);
     const auto height = static_cast<int>(sideways ? surface.width : surface.height);
+    return prepare_artwork(device, frame, width, height);
+  }
+
+  bool renderer_t::prepare_artwork(ID3D11Device *device, const ::launch_splash::frame_t &frame, const int width, const int height) {
     if (!picture_view_ || launch_ != frame.launch || width_ != width || height_ != height) {
       width_ = width;
       height_ = height;

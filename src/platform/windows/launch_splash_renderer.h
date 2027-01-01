@@ -81,6 +81,13 @@ namespace platf::launch_splash_renderer {
     }
 
     /**
+     * @brief Get everything ready that takes long, so that `draw` does not have to wait for it.
+     * @param width Width of the upright display.
+     * @param height Height of the upright display.
+     */
+    bool prepare_artwork(ID3D11Device *device, const ::launch_splash::frame_t &frame, int width, int height);
+
+    /**
      * @brief Draw the splash.
      * @param captured What the splash fades to, or null for black.
      * @param surface What to draw on, as the display is captured.
