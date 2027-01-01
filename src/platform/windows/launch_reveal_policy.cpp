@@ -346,6 +346,12 @@ namespace platf::launch_reveal::policy {
     processes_ = std::move(processes);
   }
 
+  bool launcher_waits(const activity_t &activity) {
+    return activity.idle_since && activity.now - *activity.idle_since >= launcher_delay &&
+           activity.idle_coverage >= minimum_window_coverage &&
+           !activity.anti_cheat && !activity.frozen_since && !activity.dialog_since && !activity.system_dialog_since && !activity.likely_dialog_since;
+  }
+
   bool message_t::update(const activity_t &activity) {
     const auto lasts = [&](const std::optional<clock::time_point> &since, const clock::duration delay) {
       return since && activity.now - *since >= delay;

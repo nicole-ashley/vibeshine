@@ -617,7 +617,11 @@ namespace platf::launch_reveal {
         track_freeze();
         observation.frozen = frozen_since_.has_value();
         find_anti_cheat(observation);
-        update_message(windows, observation.window_present);
+        const auto activity = read_activity(windows, observation.window_present);
+        update_message(activity);
+        if (policy::launcher_waits(activity)) {
+          return finish("a launcher waits for the player");
+        }
         if (movement_.update(now_, frame ? &frame->cells : nullptr, !observation.window_present && application_may_be_in_front())) {
           return finish("the application cannot be found, but something fills the screen and moves");
         }
@@ -676,7 +680,7 @@ namespace platf::launch_reveal {
         anti_cheat_ = name;
       }
 
-      void update_message(const std::vector<window_t> &windows, const bool game_window) {
+      policy::activity_t read_activity(const std::vector<window_t> &windows, const bool game_window) {
         std::string_view store;
         const auto foreground = GetForegroundWindow();
         for (const auto &window : windows) {
@@ -711,10 +715,15 @@ namespace platf::launch_reveal {
         activity.system_dialog_since = system_dialog_since_;
         activity.likely_dialog_since = likely_dialog_since_;
         activity.idle_since = idle_since_;
+        activity.idle_coverage = idle_coverage_;
         activity.anti_cheat = !anti_cheat_.empty();
         if (store_since_) {
           activity.store_idle_since = std::max(*store_since_, last_new_window_);
         }
+        return activity;
+      }
+
+      void update_message(const policy::activity_t &activity) {
         if (message_.update(activity)) {
           std::string_view subject = store_;
           if (message_.shown() == policy::message_e::starting_anti_cheat) {
@@ -771,8 +780,9 @@ namespace platf::launch_reveal {
         }
         if (still_since && quietness_.since()) {
           idle_since_ = std::max(*still_since, *quietness_.since());
+          idle_coverage_ = window->area.size();
         }
-        if (!prompt_logged_ && still_since && now_ - *still_since >= policy::attention_delay) {
+        if (!prompt_logged_ && still_since && now_ - *still_since >= policy::launcher_delay) {
           prompt_logged_ = true;
           log(std::format("small window of {} is still (window {} of display, {}, processor {}, {:.0f} KB/s)", file_name(window->process.exe), percent(window->area.size()), message ? "looks like a message" : "does not look like a message", percent(quietness_.cpu()), quietness_.bytes() / 1024));
         }
@@ -1041,6 +1051,7 @@ namespace platf::launch_reveal {
       std::optional<policy::clock::time_point> system_dialog_since_;
       std::optional<policy::clock::time_point> likely_dialog_since_;
       std::optional<policy::clock::time_point> idle_since_;
+      double idle_coverage_ {0};
       policy::stillness_t stillness_;
       policy::movement_t movement_;
       policy::quietness_t quietness_;

@@ -242,6 +242,8 @@ namespace platf::launch_reveal::policy {
   constexpr std::chrono::seconds dialog_delay {2};
   // A window that only looks like a message gets longer, in case it closes by itself.
   constexpr std::chrono::seconds likely_dialog_delay {5};
+  // A launcher waits for the player once it has done nothing for this long.
+  constexpr std::chrono::seconds launcher_delay {5};
   // An application that waits for someone uses less than this: a share of one processor
   // core, and bytes per second read, written and transferred.
   constexpr double maximum_quiet_cpu = 0.10;
@@ -368,7 +370,16 @@ namespace platf::launch_reveal::policy {
     std::optional<clock::time_point> likely_dialog_since {};
     // The game's small window stands still while the game does almost nothing.
     std::optional<clock::time_point> idle_since {};
+    // Share of the display that this small window covers.
+    double idle_coverage {0};
   };
+
+  /**
+   * @brief Whether the application's own launcher is open and waits for the player.
+   *
+   * Message boxes, pictures shown while loading and anti-cheat programs do not count.
+   */
+  bool launcher_waits(const activity_t &activity);
 
   /**
    * @brief The status that the splash shows. Says only what is known.

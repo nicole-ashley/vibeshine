@@ -349,6 +349,26 @@ namespace {
     EXPECT_EQ(message.shown(), message_e::loading);
   }
 
+  TEST(LaunchReveal, AnIdleLauncherWaitsForThePlayer) {
+    const auto start = clock::now();
+    const activity_t launcher {.now = start + 5s, .game_window = true, .idle_since = start, .idle_coverage = 0.08};
+    EXPECT_TRUE(launcher_waits(launcher));
+    const auto waits = [&](const auto &change) {
+      auto activity = launcher;
+      change(activity);
+      return launcher_waits(activity);
+    };
+    EXPECT_FALSE(waits([&](auto &activity) { activity.now = start + 4s; }));
+    EXPECT_FALSE(waits([](auto &activity) { activity.idle_since.reset(); }));
+    // Such as a small picture while the game loads.
+    EXPECT_FALSE(waits([](auto &activity) { activity.idle_coverage = 0.01; }));
+    EXPECT_FALSE(waits([](auto &activity) { activity.anti_cheat = true; }));
+    EXPECT_FALSE(waits([&](auto &activity) { activity.frozen_since = start; }));
+    EXPECT_FALSE(waits([&](auto &activity) { activity.dialog_since = start; }));
+    EXPECT_FALSE(waits([&](auto &activity) { activity.system_dialog_since = start; }));
+    EXPECT_FALSE(waits([&](auto &activity) { activity.likely_dialog_since = start; }));
+  }
+
   TEST(LaunchReveal, AStillWindowIsMeasuredByItsOwnPicture) {
     const auto start = clock::now();
     const area_t area {0.25, 0.25, 0.75, 0.75};
