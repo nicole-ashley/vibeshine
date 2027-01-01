@@ -20,6 +20,7 @@ namespace launch_splash {
       return std::nullopt;
     }
     art::source_t source;
+    source.hide_name = app.hide_name;
     source.color = art::parse_color(global.color).value_or(source.color);
     if (app.mode == "plain") {
       source.color = art::parse_color(app.color).value_or(source.color);

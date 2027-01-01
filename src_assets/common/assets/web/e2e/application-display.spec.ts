@@ -368,6 +368,7 @@ test('v2 launch splash image comes from the game database', async ({ page }) => 
   await options.first().click();
   await expect(page.locator('#app-launch-splash')).toHaveValue('image');
   await expect(page.getByAltText('The chosen launch splash image')).toBeVisible();
+  await page.getByLabel("Hide the application's name").check({ force: true });
   expect(uploads).toEqual([
     {
       key: 'igdb_7_ar1',
@@ -379,6 +380,7 @@ test('v2 launch splash image comes from the game database', async ({ page }) => 
   expect(saves[0]).toMatchObject({
     'launch-splash': 'image',
     'launch-splash-image': 'C:/Vibeshine/config/covers/igdb_7_ar1.png',
+    'launch-splash-hide-name': true,
   });
   // The cover stays as it was.
   expect(saves[0]).not.toHaveProperty('image-path');

@@ -495,9 +495,11 @@ namespace launch_splash::art {
 
     const auto kind = source.chosen_by_user && !image.empty() ? kind_e::background : classify(image);
     if (kind == kind_e::none) {
-      canvas.name_y = 0.46;
-      canvas.name_height = 0.075;
-      center_spinner_below_name(canvas);
+      if (!source.hide_name) {
+        canvas.name_y = 0.46;
+        canvas.name_height = 0.075;
+        center_spinner_below_name(canvas);
+      }
       canvas.dark_text = luminance(source.color) > 0.30;
       return canvas;
     }
@@ -506,8 +508,8 @@ namespace launch_splash::art {
     if (kind == kind_e::background) {
       draw(canvas.picture, filled(artwork, width, height), 0, 0);
       canvas.glow = true;
-      shade_bottom(canvas.picture, 0.52, source.chosen_by_user ? 0.65f : 0.80f);
-      if (!source.chosen_by_user) {
+      shade_bottom(canvas.picture, 0.52, source.hide_name ? 0.65f : 0.80f);
+      if (!source.hide_name) {
         canvas.name_y = 0.72;
         center_spinner_below_name(canvas);
       }
@@ -542,9 +544,11 @@ namespace launch_splash::art {
     const int w = std::max(1, static_cast<int>(std::lround(image.width * scale)));
     const int h = std::max(1, static_cast<int>(std::lround(image.height * scale)));
     draw(canvas.picture, resized(artwork, 0, 0, image.width, image.height, w, h), (width - w) / 2, static_cast<int>(height * 0.38) - h / 2);
-    canvas.name_y = 0.60;
-    canvas.name_height = 0.06;
-    center_spinner_below_name(canvas);
+    if (!source.hide_name) {
+      canvas.name_y = 0.60;
+      canvas.name_height = 0.06;
+      center_spinner_below_name(canvas);
+    }
     return canvas;
   }
 }  // namespace launch_splash::art

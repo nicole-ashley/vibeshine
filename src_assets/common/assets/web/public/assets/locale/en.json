@@ -105,6 +105,8 @@
     "launch_splash_auto": "Automatic",
     "launch_splash_color": "Background color",
     "launch_splash_desc": "What the stream shows while this application starts, until it displays its own picture, and when it closes. Pressing any button shows the screen immediately.",
+    "launch_splash_hide_name": "Hide the application's name",
+    "launch_splash_hide_name_desc": "Turn this on if the image already includes the name.",
     "launch_splash_image": "Custom image",
     "launch_splash_image_path": "Image path",
     "launch_splash_image_path_desc": "Full path of an image file on the host. It fills the screen.",

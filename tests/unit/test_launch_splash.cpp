@@ -203,6 +203,8 @@ namespace {
   TEST(LaunchSplashScene, PrefersTheApplicationsChoiceThenItsArtworkThenTheGlobalImage) {
     EXPECT_EQ(choose_source({"image", "mine.png", ""}, {}, {"cover.png"})->image_path, "mine.png");
     EXPECT_TRUE(choose_source({"image", "mine.png", ""}, {}, {"cover.png"})->chosen_by_user);
+    EXPECT_FALSE(choose_source({"image", "mine.png", ""}, {}, {"cover.png"})->hide_name);
+    EXPECT_TRUE(choose_source({"image", "mine.png", "", true}, {}, {"cover.png"})->hide_name);
     EXPECT_EQ(choose_source({}, {.image = "all.png"}, {"cover.png"})->image_path, "cover.png");
     EXPECT_FALSE(choose_source({}, {.image = "all.png"}, {"cover.png"})->chosen_by_user);
     EXPECT_EQ(choose_source({}, {.image = "all.png"}, {})->image_path, "all.png");
@@ -297,8 +299,18 @@ namespace {
 
   TEST(LaunchSplashArt, AChosenImageFillsTheScreenWhateverItsShape) {
     const auto canvas = art::compose({.image_path = {}, .chosen_by_user = true}, solid(600, 900, {200, 100, 50}), 640, 360);
-    EXPECT_FALSE(canvas.name_y);
+    EXPECT_TRUE(canvas.name_y);
     EXPECT_NEAR(pixel(canvas.picture, 0.0, 0.1)[2], 200, 2);
+  }
+
+  TEST(LaunchSplashArt, TheNameCanBeHidden) {
+    const auto wide = solid(1600, 900, {200, 100, 50});
+    for (const auto &image : {art::image_t {}, wide, solid(64, 64, {200, 100, 50})}) {
+      EXPECT_TRUE(art::compose({}, image, 640, 360).name_y);
+      EXPECT_FALSE(art::compose({.image_path = {}, .hide_name = true}, image, 640, 360).name_y);
+    }
+    const auto chosen = art::compose({.image_path = {}, .chosen_by_user = true}, solid(600, 900, {200, 100, 50}), 640, 360);
+    EXPECT_EQ(chosen.name_y, art::compose({}, wide, 640, 360).name_y);
   }
 
   TEST(LaunchSplashArt, TheSpinnerStandsHalfwayToTheMessage) {

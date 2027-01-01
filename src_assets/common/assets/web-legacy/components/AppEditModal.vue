@@ -138,6 +138,18 @@
               </label>
               <n-checkbox
                 v-if="form.launchSplash !== 'off'"
+                v-model:checked="form.launchSplashHideName"
+                size="small"
+              >
+                <div class="flex flex-col">
+                  <span>{{ t('apps.launch_splash_hide_name') }}</span>
+                  <span class="text-[11px] opacity-60">{{
+                    t('apps.launch_splash_hide_name_desc')
+                  }}</span>
+                </div>
+              </n-checkbox>
+              <n-checkbox
+                v-if="form.launchSplash !== 'off'"
                 v-model:checked="form.launchSplashAnyWindow"
                 size="small"
               >
@@ -606,6 +618,7 @@ function fresh(): AppForm {
     launchSplashImage: '',
     launchSplashColor: '',
     launchSplashAnyWindow: false,
+    launchSplashHideName: false,
     autoDetach: true,
     waitAll: true,
     frameGenLimiterFix: false,
@@ -960,6 +973,7 @@ function fromServerApp(src?: ServerApp | null): AppForm {
     launchSplashImage: String(src['launch-splash-image'] ?? ''),
     launchSplashColor: String(src['launch-splash-color'] ?? ''),
     launchSplashAnyWindow: !!src['launch-splash-any-window'],
+    launchSplashHideName: !!src['launch-splash-hide-name'],
     autoDetach: src['auto-detach'] !== undefined ? !!src['auto-detach'] : base.autoDetach,
     waitAll: src['wait-all'] !== undefined ? !!src['wait-all'] : base.waitAll,
     frameGenLimiterFix:
@@ -1022,6 +1036,7 @@ function toServerPayload(f: AppForm): Record<string, any> {
       : {}),
     ...(f.launchSplashColor ? { 'launch-splash-color': f.launchSplashColor } : {}),
     'launch-splash-any-window': !!f.launchSplashAnyWindow,
+    'launch-splash-hide-name': !!f.launchSplashHideName,
     'auto-detach': !!f.autoDetach,
     'wait-all': !!f.waitAll,
     'gen1-framegen-fix': false,

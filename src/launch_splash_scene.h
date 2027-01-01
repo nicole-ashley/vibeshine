@@ -21,6 +21,7 @@ namespace launch_splash {
     std::string mode {"auto"};  // "auto", "image", "plain" or "off". Anything else means "auto".
     std::string image;
     std::string color;
+    bool hide_name {false};
   };
 
   struct global_settings_t {

@@ -2191,7 +2191,7 @@ namespace proc {
       }
     }
     auto source = launch_splash::choose_source(
-      {_app.launch_splash, _app.launch_splash_image, _app.launch_splash_color},
+      {_app.launch_splash, _app.launch_splash_image, _app.launch_splash_color, _app.launch_splash_hide_name},
       {config::launch_splash.enabled, config::launch_splash.image, config::launch_splash.image_always, config::launch_splash.color},
       {_app.playnite_background_path, steam_hero, cover, _app.playnite_icon_path}
     );
@@ -4192,6 +4192,7 @@ namespace proc {
         ctx.launch_splash_image = parse_env_val(this_env, app_node.get<std::string>("launch-splash-image"s, ""));
         ctx.launch_splash_color = app_node.get<std::string>("launch-splash-color"s, "");
         ctx.launch_splash_any_window = app_node.get<bool>("launch-splash-any-window"s, false);
+        ctx.launch_splash_hide_name = app_node.get<bool>("launch-splash-hide-name"s, false);
         // Optional Playnite fullscreen launcher flag
         try {
           auto pfs = app_node.get_optional<bool>("playnite-fullscreen"s);

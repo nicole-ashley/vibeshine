@@ -1613,6 +1613,7 @@ namespace confighttp {
         "gen2-framegen-fix",
         "dlss-framegen-capture-fix",  // backward compatibility
         "launch-splash-any-window",
+        "launch-splash-hide-name",
         "lossless-scaling-enabled",
         "lossless-scaling-framegen",
         "lossless-scaling-legacy-auto-detect"

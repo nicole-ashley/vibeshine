@@ -123,6 +123,7 @@ interface EditorForm {
   launchSplashImage: string;
   launchSplashColor: string;
   launchSplashAnyWindow: boolean;
+  launchSplashHideName: boolean;
   autoDetach: boolean;
   waitAll: boolean;
   excludeGlobalPrepCmd: boolean;
@@ -1375,6 +1376,7 @@ const editableKeys = new Set([
   'launch-splash-image',
   'launch-splash-color',
   'launch-splash-any-window',
+  'launch-splash-hide-name',
   'auto-detach',
   'wait-all',
   'exclude-global-prep-cmd',
@@ -1468,6 +1470,7 @@ function emptyForm(): EditorForm {
     launchSplashImage: '',
     launchSplashColor: '',
     launchSplashAnyWindow: false,
+    launchSplashHideName: false,
     autoDetach: true,
     waitAll: true,
     excludeGlobalPrepCmd: false,
@@ -1926,6 +1929,7 @@ function hydrate(app: AppRecord): void {
     launchSplashImage: asString(app['launch-splash-image']),
     launchSplashColor: asString(app['launch-splash-color']),
     launchSplashAnyWindow: asBoolean(app['launch-splash-any-window']),
+    launchSplashHideName: asBoolean(app['launch-splash-hide-name']),
     autoDetach: hasExplicitAutoDetach ? asBoolean(app['auto-detach']) : true,
     waitAll: hasExplicitWaitAll ? asBoolean(app['wait-all']) : true,
     excludeGlobalPrepCmd: asBoolean(app['exclude-global-prep-cmd']),
@@ -2119,6 +2123,7 @@ function buildPayload(): AppRecord {
     elevated: form.elevated,
     'launch-splash': form.launchSplash,
     'launch-splash-any-window': form.launchSplashAnyWindow,
+    'launch-splash-hide-name': form.launchSplashHideName,
     'auto-detach': form.autoDetach,
     'wait-all': form.waitAll,
     'exclude-global-prep-cmd': form.excludeGlobalPrepCmd,
@@ -3680,6 +3685,29 @@ onBeforeUnmount(() => {
                   :placeholder="t('apps.launch_splash_image_path_desc')"
                 />
                 <span class="vs-field__helper">{{ t('apps.launch_splash_desc') }}</span>
+                <label
+                  v-if="form.launchSplash !== 'off'"
+                  class="editor-splash__option"
+                  for="app-launch-splash-hide-name"
+                >
+                  <span class="vs-switch">
+                    <input
+                      id="app-launch-splash-hide-name"
+                      v-model="form.launchSplashHideName"
+                      type="checkbox"
+                      aria-describedby="app-launch-splash-hide-name-help"
+                    />
+                    <span class="vs-switch__track" aria-hidden="true" />
+                  </span>
+                  <span class="vs-field__label">{{ t('apps.launch_splash_hide_name') }}</span>
+                </label>
+                <span
+                  v-if="form.launchSplash !== 'off'"
+                  id="app-launch-splash-hide-name-help"
+                  class="vs-field__helper"
+                >
+                  {{ t('apps.launch_splash_hide_name_desc') }}
+                </span>
                 <label
                   v-if="form.launchSplash !== 'off'"
                   class="editor-splash__option"
