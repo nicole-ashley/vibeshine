@@ -3708,29 +3708,6 @@ onBeforeUnmount(() => {
                 >
                   {{ t('apps.launch_splash_hide_name_desc') }}
                 </span>
-                <label
-                  v-if="form.launchSplash !== 'off'"
-                  class="editor-splash__option"
-                  for="app-launch-splash-any-window"
-                >
-                  <span class="vs-switch">
-                    <input
-                      id="app-launch-splash-any-window"
-                      v-model="form.launchSplashAnyWindow"
-                      type="checkbox"
-                      aria-describedby="app-launch-splash-any-window-help"
-                    />
-                    <span class="vs-switch__track" aria-hidden="true" />
-                  </span>
-                  <span class="vs-field__label">{{ t('apps.launch_splash_any_window') }}</span>
-                </label>
-                <span
-                  v-if="form.launchSplash !== 'off'"
-                  id="app-launch-splash-any-window-help"
-                  class="vs-field__helper"
-                >
-                  {{ t('apps.launch_splash_any_window_desc') }}
-                </span>
               </div>
               <div
                 v-if="splashPreview || form.launchSplash === 'plain'"
@@ -3745,6 +3722,26 @@ onBeforeUnmount(() => {
                   :alt="t('ui.application.splashPicker.previewAlt')"
                   @error="failedSplashPreview = splashPreview"
                 />
+              </div>
+              <div
+                v-if="form.launchSplash !== 'off'"
+                class="editor-splash__controls editor-splash__window"
+              >
+                <label class="editor-splash__option" for="app-launch-splash-any-window">
+                  <span class="vs-switch">
+                    <input
+                      id="app-launch-splash-any-window"
+                      v-model="form.launchSplashAnyWindow"
+                      type="checkbox"
+                      aria-describedby="app-launch-splash-any-window-help"
+                    />
+                    <span class="vs-switch__track" aria-hidden="true" />
+                  </span>
+                  <span class="vs-field__label">{{ t('apps.launch_splash_any_window') }}</span>
+                </label>
+                <span id="app-launch-splash-any-window-help" class="vs-field__helper">
+                  {{ t('apps.launch_splash_any_window_desc') }}
+                </span>
               </div>
             </div>
 
@@ -5421,6 +5418,10 @@ onBeforeUnmount(() => {
   display: grid;
   flex: 1 1 20rem;
   gap: var(--vs-space-8);
+}
+
+.editor-splash__window {
+  flex-basis: 100%;
 }
 
 .editor-splash__controls .vs-select {
