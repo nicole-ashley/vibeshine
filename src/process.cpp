@@ -2196,7 +2196,9 @@ namespace proc {
       // The stream's own size is usually that of the display too.
       const auto width = util::from_view(_env["SUNSHINE_CLIENT_WIDTH"].to_string());
       const auto height = util::from_view(_env["SUNSHINE_CLIENT_HEIGHT"].to_string());
-      if (width > 0 && height > 0) {
+      // Clients can ask for any size, but no encoder goes beyond this.
+      constexpr auto maximum_side = 8192;
+      if (width > 0 && height > 0 && width <= maximum_side && height <= maximum_side) {
         platf::launch_splash_renderer::prepare_canvas(*frame, static_cast<int>(width), static_cast<int>(height));
       }
     }
