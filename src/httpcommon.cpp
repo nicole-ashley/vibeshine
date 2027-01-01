@@ -471,8 +471,8 @@ namespace http {
       curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
       curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
       curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
-      curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
-      curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+      curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+      curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     }
 
     CURLcode result = curl_easy_perform(curl);

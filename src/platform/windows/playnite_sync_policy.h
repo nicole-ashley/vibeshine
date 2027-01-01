@@ -54,7 +54,12 @@ namespace platf::playnite::sync {
   void apply_icon_path(nlohmann::json &app, std::string_view resolved_icon_path);
 
   /**
-   * @brief Where a background from the web is kept, or an empty path when `background` is not a web address.
+   * @brief Whether a text has the form of Playnite's IDs, so that it is safe in a file name.
+   */
+  bool is_game_id(std::string_view text);
+
+  /**
+   * @brief Where a background from the web is kept, or an empty path when `background` is not a secure web address.
    */
   std::filesystem::path background_cache_path(std::string_view game_id, std::string_view background, const std::filesystem::path &covers_root);
 

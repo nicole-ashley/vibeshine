@@ -36,7 +36,7 @@ namespace http {
   bool download_file(const std::string &url, const std::string &file, long ssl_version = CURL_SSLVERSION_TLSv1_2);
 
   /**
-   * @brief Limits for downloads from addresses that the host does not know. Also follows redirects and rejects error pages.
+   * @brief Limits for downloads from addresses that the host does not know. Also follows redirects, and rejects error pages and unencrypted addresses.
    */
   struct download_limits_t {
     std::chrono::seconds time;

@@ -125,14 +125,23 @@ TEST(PlayniteSync_MetadataPolicy, KeepsBackgroundUntilPlayniteReportsAnother) {
   EXPECT_FALSE(app.contains("playnite-background-path"));
 }
 
-TEST(PlayniteSync_MetadataPolicy, OnlyWebBackgroundsAreCached) {
+TEST(PlayniteSync_MetadataPolicy, OnlySecureWebBackgroundsAreCached) {
   const std::filesystem::path covers {"covers"};
-  EXPECT_TRUE(background_cache_path("id", "C:/library/files/background.jpg", covers).empty());
-  EXPECT_TRUE(background_cache_path("id", "file:///C:/background.jpg", covers).empty());
-  const auto first = background_cache_path("id", "https://example.com/a.jpg", covers);
+  const std::string id = "0a1b2c3d-4e5f-6789-ABCD-ef0123456789";
+  EXPECT_TRUE(background_cache_path(id, "C:/library/files/background.jpg", covers).empty());
+  EXPECT_TRUE(background_cache_path(id, "file:///C:/background.jpg", covers).empty());
+  EXPECT_TRUE(background_cache_path(id, "http://example.com/a.jpg", covers).empty());
+  const auto first = background_cache_path(id, "https://example.com/a.jpg", covers);
   EXPECT_EQ(first.parent_path(), covers);
-  EXPECT_EQ(first, background_cache_path("id", "https://example.com/a.jpg", covers));
-  EXPECT_NE(first, background_cache_path("id", "https://example.com/b.jpg", covers));
+  EXPECT_EQ(first, background_cache_path(id, "https://example.com/a.jpg", covers));
+  EXPECT_NE(first, background_cache_path(id, "https://example.com/b.jpg", covers));
+}
+
+TEST(PlayniteSync_MetadataPolicy, GameIdsCannotLeaveTheCoversFolder) {
+  for (const auto *id : {"", "id", "../../0a1b2c3d-4e5f-6789-abcd-ef0123", "0a1b2c3d-4e5f-6789-abcd-ef012345678/", "0a1b2c3d-4e5f-6789-abcd-ef01234567890"}) {
+    EXPECT_FALSE(is_game_id(id)) << id;
+    EXPECT_TRUE(background_cache_path(id, "https://example.com/a.jpg", "covers").empty()) << id;
+  }
 }
 
 TEST(PlayniteSync_ArtPolicy, ReconvertOnlyWhenCacheDoesNotDescribeSource) {

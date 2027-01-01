@@ -373,8 +373,15 @@ namespace platf::playnite::sync::policy {
     }
   }
 
+  bool is_game_id(const std::string_view text) {
+    constexpr std::string_view pattern = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+    return std::ranges::equal(text, pattern, [](const unsigned char c, const char expected) {
+      return expected == '-' ? c == '-' : std::isxdigit(c) != 0;
+    });
+  }
+
   std::filesystem::path background_cache_path(std::string_view game_id, std::string_view background, const std::filesystem::path &covers_root) {
-    if (game_id.empty() || !(background.starts_with("https://") || background.starts_with("http://"))) {
+    if (!is_game_id(game_id) || !background.starts_with("https://")) {
       return {};
     }
     // Another address gets another file, so a changed background is downloaded again.
