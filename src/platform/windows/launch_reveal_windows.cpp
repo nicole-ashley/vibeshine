@@ -136,7 +136,8 @@ namespace platf::launch_reveal {
         return FALSE;
       }
       return TRUE;
-    }, reinterpret_cast<LPARAM>(&button));
+    },
+                     reinterpret_cast<LPARAM>(&button));
     return button;
   }
 
@@ -245,7 +246,8 @@ namespace platf::launch_reveal {
         return FALSE;
       }
       return covered <= policy::maximum_covered;
-    }, reinterpret_cast<LPARAM>(&search));
+    },
+                reinterpret_cast<LPARAM>(&search));
     return search.found;
   }
 }  // namespace platf::launch_reveal

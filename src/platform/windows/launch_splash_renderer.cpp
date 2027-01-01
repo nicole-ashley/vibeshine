@@ -23,9 +23,9 @@
 namespace platf::launch_splash_renderer {
   namespace {
     namespace art = ::launch_splash::art;
-    using ::launch_splash::canvases_t;
     using ::launch_splash::art::canvas_t;
     using ::launch_splash::art::image_t;
+    using ::launch_splash::canvases_t;
 
     constexpr UINT maximum_artwork_side = 3840;
     using art::message_size;
