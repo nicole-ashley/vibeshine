@@ -2133,67 +2133,68 @@ namespace input {
       }
     }
 
-    if (pass_launch_splash(*input, payload)) {
+    const bool forward = pass_launch_splash(*input, payload);
+    if (forward) {
       // Print the final input packet
       input::print((void *) payload);
+    }
 
-      // Send the batched input to the OS
-      switch (util::endian::little(payload->magic)) {
-        case MOUSE_MOVE_REL_MAGIC_GEN5:
-          passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload);
-          break;
-        case MOUSE_MOVE_ABS_MAGIC:
-          passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload);
-          break;
-        case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
-        case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
-          passthrough(input, (PNV_MOUSE_BUTTON_PACKET) payload);
-          break;
-        case SCROLL_MAGIC_GEN5:
-          passthrough(input, (PNV_SCROLL_PACKET) payload);
-          break;
-        case SS_HSCROLL_MAGIC:
-          passthrough(input, (PSS_HSCROLL_PACKET) payload);
-          break;
-        case KEY_DOWN_EVENT_MAGIC:
-        case KEY_UP_EVENT_MAGIC:
-          passthrough(input, (PNV_KEYBOARD_PACKET) payload);
-          break;
-        case UTF8_TEXT_EVENT_MAGIC:
-          passthrough((PNV_UNICODE_PACKET) payload);
-          break;
-        case MULTI_CONTROLLER_MAGIC_GEN5:
-          passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
-          break;
-        case SS_TOUCH_MAGIC:
-          passthrough(input, (PSS_TOUCH_PACKET) payload);
-          break;
-        case SS_PEN_MAGIC:
-          passthrough(input, (PSS_PEN_PACKET) payload);
-          break;
-        case controller_speaker_pcm::binding_magic:
-          if (config::input.controller) {
-            input->speaker_bindings.bind(entry, [&](std::uint16_t slot) {
-              return slot < input->gamepads.size() && input->gamepads[slot].id < 0;
-            });
-          }
-          break;
-        case SS_CONTROLLER_ARRIVAL_MAGIC:
-          passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload);
-          break;
-        case SS_CONTROLLER_TOUCH_MAGIC:
-          passthrough(input, (PSS_CONTROLLER_TOUCH_PACKET) payload);
-          break;
-        case SS_CONTROLLER_MOTION_MAGIC:
-          passthrough(input, (PSS_CONTROLLER_MOTION_PACKET) payload);
-          break;
-        case SS_CONTROLLER_BATTERY_MAGIC:
-          passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
-          break;
-        case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
-          passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
-          break;
-      }
+    // Send the batched input to the OS
+    switch (forward ? util::endian::little(payload->magic) : 0) {
+      case MOUSE_MOVE_REL_MAGIC_GEN5:
+        passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload);
+        break;
+      case MOUSE_MOVE_ABS_MAGIC:
+        passthrough(input, (PNV_ABS_MOUSE_MOVE_PACKET) payload);
+        break;
+      case MOUSE_BUTTON_DOWN_EVENT_MAGIC_GEN5:
+      case MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5:
+        passthrough(input, (PNV_MOUSE_BUTTON_PACKET) payload);
+        break;
+      case SCROLL_MAGIC_GEN5:
+        passthrough(input, (PNV_SCROLL_PACKET) payload);
+        break;
+      case SS_HSCROLL_MAGIC:
+        passthrough(input, (PSS_HSCROLL_PACKET) payload);
+        break;
+      case KEY_DOWN_EVENT_MAGIC:
+      case KEY_UP_EVENT_MAGIC:
+        passthrough(input, (PNV_KEYBOARD_PACKET) payload);
+        break;
+      case UTF8_TEXT_EVENT_MAGIC:
+        passthrough((PNV_UNICODE_PACKET) payload);
+        break;
+      case MULTI_CONTROLLER_MAGIC_GEN5:
+        passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
+        break;
+      case SS_TOUCH_MAGIC:
+        passthrough(input, (PSS_TOUCH_PACKET) payload);
+        break;
+      case SS_PEN_MAGIC:
+        passthrough(input, (PSS_PEN_PACKET) payload);
+        break;
+      case controller_speaker_pcm::binding_magic:
+        if (config::input.controller) {
+          input->speaker_bindings.bind(entry, [&](std::uint16_t slot) {
+            return slot < input->gamepads.size() && input->gamepads[slot].id < 0;
+          });
+        }
+        break;
+      case SS_CONTROLLER_ARRIVAL_MAGIC:
+        passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload);
+        break;
+      case SS_CONTROLLER_TOUCH_MAGIC:
+        passthrough(input, (PSS_CONTROLLER_TOUCH_PACKET) payload);
+        break;
+      case SS_CONTROLLER_MOTION_MAGIC:
+        passthrough(input, (PSS_CONTROLLER_MOTION_PACKET) payload);
+        break;
+      case SS_CONTROLLER_BATTERY_MAGIC:
+        passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
+        break;
+      case SS_STEAM_CONTROLLER_ATTRIBUTES_MAGIC:
+        passthrough(input, (PSS_STEAM_CONTROLLER_ATTRIBUTES_PACKET) payload);
+        break;
     }
 
     bool schedule_next = false;

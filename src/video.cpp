@@ -130,6 +130,21 @@ namespace video {
     }
 #endif
 
+    /**
+     * @brief Whether a stream shows launch splashes: only the one of the main display.
+     */
+    bool shows_launch_splash(const config_t &config) {
+      return config.capture_source == capture_source_e::active_output && !config.input_only;
+    }
+
+    /**
+     * @brief How long to wait for the next captured picture. A splash moves without one.
+     */
+    template<class Encoder>
+    std::chrono::duration<double, std::milli> image_wait_with_splash(const Encoder &encoder, const std::chrono::duration<double, std::milli> wait) {
+      return encoder.splash_animating() ? std::min<std::chrono::duration<double, std::milli>>(wait, launch_splash::frame_interval) : wait;
+    }
+
     void wait_before_display_retry(std::size_t &consecutive_failures) {
       std::this_thread::sleep_for(policy::display_retry_delay(consecutive_failures));
       if (consecutive_failures < std::numeric_limits<std::size_t>::max()) {
@@ -6849,8 +6864,8 @@ namespace video {
           // Prime a lookahead encoder immediately; waiting for minimum FPS between
           // bootstrap placeholders needlessly delays the first packet.
           image_wait_budget = decltype(max_frametime)::zero();
-        } else if (session->splash_animating()) {
-          image_wait_budget = std::min<decltype(image_wait_budget)>(image_wait_budget, launch_splash::frame_interval);
+        } else {
+          image_wait_budget = image_wait_with_splash(*session, image_wait_budget);
         }
 
         const auto image_wait_started = std::chrono::steady_clock::now();
@@ -7194,7 +7209,7 @@ namespace video {
 #if defined(__linux__) && defined(SUNSHINE_ENABLE_NV_TRUEHDR)
       if (config.rtx_hdr_active) result->rtx_hdr_output = disp.input_output_name;
 #endif
-      result->launch_splash = config.capture_source == capture_source_e::active_output && !config.input_only;
+      result->launch_splash = shows_launch_splash(config);
 
       // Resolve the stream's HDR metadata once, here, so every consumer (control-channel
       // HDR mode message, mastering-display SEI) reports the same values. Never query the
@@ -7750,7 +7765,7 @@ namespace video {
     std::optional<hdr_info_raw_t> &last_hdr_info
   ) {
     auto params = pyrowave_session_params(config, colorspace);
-    params.launch_splash = config.capture_source == capture_source_e::active_output && !config.input_only;
+    params.launch_splash = shows_launch_splash(config);
     auto encoder = pyrowave::host::make_encoder(params, disp);
     if (!encoder) {
       BOOST_LOG(error) << "PyroWave: could not create the encoder for "sv << config.width << 'x' << config.height;
@@ -7817,11 +7832,7 @@ namespace video {
       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
       std::optional<std::chrono::steady_clock::time_point> host_processing_timestamp;
       frame_qualification_t qualification;
-      auto image_wait = max_frametime;
-      if (encoder->splash_animating()) {
-        image_wait = std::min<decltype(image_wait)>(image_wait, launch_splash::frame_interval);
-      }
-      if (auto img = images->pop(image_wait)) {
+      if (auto img = images->pop(image_wait_with_splash(*encoder, max_frametime))) {
         if (!is_placeholder_capture_image(*img)) {
           qualification = matching_qualification(config.capture_qualification, img->capture_qualification, img->capture_route);
           frame_timestamp = img->frame_timestamp;
