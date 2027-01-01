@@ -508,7 +508,7 @@ namespace launch_splash::art {
     if (kind == kind_e::background) {
       draw(canvas.picture, filled(artwork, width, height), 0, 0);
       canvas.glow = true;
-      shade_bottom(canvas.picture, 0.52, source.hide_name ? 0.65f : 0.80f);
+      shade_bottom(canvas.picture, 0.52, 0.65f);
       if (!source.hide_name) {
         canvas.name_y = 0.72;
         center_spinner_below_name(canvas);
