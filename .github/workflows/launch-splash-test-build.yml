@@ -30,7 +30,7 @@ jobs:
       build_only: true
       use_ccache: true
       release_commit: ${{ github.event.pull_request.head.sha }}
-      release_version: 2.28.9-splash.7
+      release_version: 2.28.9-splash.8
       release_artifact_retention_days: 7
       symbol_product_name: Vibeshine
       symbol_release_prefix: shine
