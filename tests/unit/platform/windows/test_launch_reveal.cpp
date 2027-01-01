@@ -542,6 +542,26 @@ namespace {
     EXPECT_EQ(window_to_watch(windows_t {launcher, launcher}, true), std::nullopt);
   }
 
+  TEST(LaunchReveal, ARunningApplicationComesBackQuicklyInItsNextWindow) {
+    using result_e = closing_t::result_e;
+    const clock::time_point start {};
+    const auto update = [&](closing_t &closing, const clock::duration time, const bool running, const bool reopened) {
+      return closing.update({.now = start + time, .running = running, .full_screen_window = reopened, .reopened = reopened});
+    };
+    closing_t next_video {start};
+    EXPECT_EQ(update(next_video, 0ms, true, false), result_e::hide);
+    EXPECT_EQ(update(next_video, 100ms, true, true), result_e::hide);
+    EXPECT_EQ(update(next_video, 500ms, true, true), result_e::hide);
+    EXPECT_EQ(update(next_video, 600ms, true, true), result_e::reopened);
+    // A window that is only there for a moment while the application closes.
+    closing_t ending {start};
+    EXPECT_EQ(update(ending, 0ms, true, true), result_e::hide);
+    EXPECT_EQ(update(ending, 300ms, true, false), result_e::hide);
+    EXPECT_EQ(update(ending, 400ms, true, true), result_e::hide);
+    EXPECT_EQ(update(ending, 800ms, true, true), result_e::hide);
+    EXPECT_EQ(update(ending, 900ms, false, true), result_e::hide);
+  }
+
   TEST(LaunchReveal, AdoptsANewFullScreenWindowWhenNothingIsKnown) {
     using windows_t = std::vector<unknown_window_t>;
     const clock::time_point start {};

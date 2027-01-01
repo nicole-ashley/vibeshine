@@ -70,6 +70,7 @@ namespace platf::launch_reveal {
     // The full-screen window that the encoders keep an eye on, or null.
     std::atomic<HWND> g_game_window {nullptr};
     std::atomic<DWORD> g_game_pid {0};
+    std::atomic<HMONITOR> g_game_monitor {nullptr};
     std::atomic<std::uint64_t> g_game_launch {0};
     // What that costs.
     std::atomic<std::uint64_t> g_checks {0};
@@ -460,6 +461,7 @@ namespace platf::launch_reveal {
         game_process_.attach(OpenProcess(SYNCHRONIZE, FALSE, game->pid));
         g_game_window = nullptr;
         g_game_pid = owner;
+        g_game_monitor = MonitorFromWindow(game->handle, MONITOR_DEFAULTTONEAREST);
         g_game_launch = target_.launch;
         g_game_window = game->handle;
         log(std::format("watching for {} to close", file_name(game->process.exe)));
@@ -555,6 +557,9 @@ namespace platf::launch_reveal {
         closing.now = now_;
         closing.running = game_process_ && WaitForSingleObject(game_process_.get(), 0) == WAIT_TIMEOUT;
         closing.full_screen_window = observation.window_present && observation.coverage >= policy::fullscreen_coverage;
+        DWORD owner = 0;
+        GetWindowThreadProcessId(game_window_, &owner);
+        closing.reopened = closing.full_screen_window && !observation.frozen && observation.covered <= policy::maximum_covered && owner == g_game_pid;
         closing.other_window = std::ranges::any_of(windows, [](const window_t &window) {
           if (_stricmp(file_name(window.process.exe).c_str(), "WerFault.exe") == 0) {
             return true;
@@ -568,6 +573,8 @@ namespace platf::launch_reveal {
         const auto message = result == policy::closing_t::result_e::slow ? policy::message_e::taking_longer : policy::message_e::closing;
         ::launch_splash::set_message(target_.launch, closing.full_screen_window ? policy::message_e::loading : message);
         switch (result) {
+          case policy::closing_t::result_e::reopened:
+            return finish("the application goes on in another window");
           case policy::closing_t::result_e::other_window:
             return finish("a launcher or message is open");
           case policy::closing_t::result_e::still_running:
@@ -1081,6 +1088,53 @@ namespace platf::launch_reveal {
       std::jthread thread_;
     };
 
+    /**
+     * @brief Another full-screen window of the same program, if it is on top now.
+     *
+     * Some games show every intro video in a window of its own, above their main window.
+     */
+    HWND next_game_window(const DWORD pid, const HMONITOR display) {
+      struct search_t {
+        DWORD pid;
+        HMONITOR display;
+        RECT area;
+        HWND found;
+      };
+
+      MONITORINFO monitor {};
+      monitor.cbSize = sizeof(monitor);
+      if (!pid || !display || !GetMonitorInfoW(display, &monitor)) {
+        return nullptr;
+      }
+      search_t search {pid, display, monitor.rcMonitor, nullptr};
+      // From top to bottom.
+      EnumWindows([](HWND window, LPARAM context) -> BOOL {
+        auto &search = *reinterpret_cast<search_t *>(context);
+        DWORD cloaked = 0;
+        RECT rect {};
+        if (!IsWindowVisible(window) || IsIconic(window) || (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 ||
+            (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) ||
+            !GetWindowRect(window, &rect)) {
+          return TRUE;
+        }
+        const double width = search.area.right - search.area.left;
+        const double height = search.area.bottom - search.area.top;
+        const auto covered = policy::intersect({(rect.left - search.area.left) / width, (rect.top - search.area.top) / height, (rect.right - search.area.left) / width, (rect.bottom - search.area.top) / height}, {}).size();
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        // Every Store application has its frame from the same program.
+        if (pid == search.pid && window_class(window) != store_frame_class) {
+          if (covered < policy::fullscreen_coverage) {
+            return TRUE;
+          }
+          search.found = window;
+          return FALSE;
+        }
+        return covered <= policy::maximum_covered;
+      }, reinterpret_cast<LPARAM>(&search));
+      return search.found;
+    }
+
     std::mutex g_watcher_mutex;
     std::unique_ptr<watcher_t> g_watcher;
   }  // namespace
@@ -1123,7 +1177,15 @@ namespace platf::launch_reveal {
     const bool open = GetWindowThreadProcessId(window, &pid) != 0 && pid == g_game_pid.load() && IsWindowVisible(window);
     const auto spent = g_check_nanoseconds += std::chrono::nanoseconds(policy::clock::now() - start).count();
     const auto checks = ++g_checks;
-    if (open || !g_game_window.compare_exchange_strong(window, nullptr)) {
+    if (open) {
+      return false;
+    }
+    const auto next = next_game_window(g_game_pid, g_game_monitor);
+    if (!g_game_window.compare_exchange_strong(window, next)) {
+      return false;
+    }
+    if (next) {
+      BOOST_LOG(info) << "Launch reveal: the application's window closed, but another one fills the screen";
       return false;
     }
     const bool covered = ::launch_splash::cover(g_game_launch);

@@ -466,6 +466,8 @@ namespace platf::launch_reveal::policy {
   constexpr std::chrono::seconds windowless_limit {60};
   // Launchers and messages have to stay for this long to be shown.
   constexpr std::chrono::seconds other_window_delay {1};
+  // A running application that fills the screen again only needs time to draw.
+  constexpr std::chrono::milliseconds reopened_delay {500};
 
   /**
    * @brief Whether to show the screen again after the application's window closed.
@@ -476,6 +478,8 @@ namespace platf::launch_reveal::policy {
       clock::time_point now;
       bool running {false};  // The program that owned the closed window.
       bool full_screen_window {false};
+      // The same program fills the screen with another window, and nothing covers it.
+      bool reopened {false};
       // A launcher, a message box or a crash report.
       bool other_window {false};
     };
@@ -483,6 +487,7 @@ namespace platf::launch_reveal::policy {
     enum class result_e {
       hide,
       slow,  // Keep hiding the screen, and say how to see it.
+      reopened,
       other_window,
       still_running,
       ended,
@@ -496,6 +501,7 @@ namespace platf::launch_reveal::policy {
   private:
     clock::time_point start_;
     std::optional<clock::time_point> other_window_since_;
+    std::optional<clock::time_point> reopened_since_;
     std::optional<clock::time_point> ended_;
   };
 

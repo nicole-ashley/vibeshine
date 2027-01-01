@@ -436,6 +436,13 @@ namespace platf::launch_reveal::policy {
   }
 
   closing_t::result_e closing_t::update(const observation_t &observation) {
+    if (!observation.running || !observation.reopened) {
+      reopened_since_.reset();
+    } else if (!reopened_since_) {
+      reopened_since_ = observation.now;
+    } else if (observation.now - *reopened_since_ >= reopened_delay) {
+      return result_e::reopened;
+    }
     if (!observation.other_window) {
       other_window_since_.reset();
     } else if (!other_window_since_) {
