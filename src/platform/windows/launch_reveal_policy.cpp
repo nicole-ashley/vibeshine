@@ -236,9 +236,10 @@ namespace platf::launch_reveal::policy {
   }
 
   reveal_t::result_e reveal_t::update(observation_t observation) {
-    if (!observation.baseline_late) {
+    // Counts for one window, and only while it stays as it is.
+    if (!observation.baseline_late || classify(observation, required_coverage_) != state_e::unchanged) {
       baseline_late_since_.reset();
-    } else if (!baseline_late_since_) {
+    } else if (!baseline_late_since_ || observation.window != window_) {
       baseline_late_since_ = observation.now;
     } else if (observation.now - *baseline_late_since_ >= maximum_baseline_doubt) {
       // Still the same picture, so it is probably the application's own.

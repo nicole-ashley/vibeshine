@@ -119,6 +119,27 @@ namespace {
     EXPECT_EQ(still.state(), state_e::unchanged);
     EXPECT_EQ(at(still, maximum_baseline_doubt, 0.0, 0.5), reveal_t::result_e::waiting);
     EXPECT_EQ(at(still, maximum_baseline_doubt + required_ready_time, 0.0, 0.5), reveal_t::result_e::reveal);
+
+    // A launcher was open for long before the game window, which still shows the desktop.
+    reveal_t launcher {start, fullscreen_coverage};
+    seen.coverage = 0.1;
+    for (auto time = 0s; time < 20s; ++time) {
+      EXPECT_EQ(at(launcher, time, 0.0, 0.4), reveal_t::result_e::waiting);
+    }
+    seen.coverage = 1.0;
+    seen.window = 2;
+    EXPECT_EQ(at(launcher, 20s, 0.05, 0.4), reveal_t::result_e::waiting);
+    EXPECT_EQ(at(launcher, 29s, 0.05, 0.4), reveal_t::result_e::waiting);
+    EXPECT_EQ(launcher.state(), state_e::unchanged);
+    // The same when the launcher's own window grows.
+    reveal_t growing {start, fullscreen_coverage};
+    seen.coverage = 0.1;
+    at(growing, 0s, 0.0, 0.4);
+    at(growing, 20s, 0.0, 0.4);
+    seen.coverage = 1.0;
+    at(growing, 21s, 0.05, 0.4);
+    EXPECT_EQ(at(growing, 30s, 0.05, 0.4), reveal_t::result_e::waiting);
+    EXPECT_EQ(growing.state(), state_e::unchanged);
   }
 
   TEST(LaunchReveal, ThePictureHasToLastAndRevealsOnce) {

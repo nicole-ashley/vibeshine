@@ -46,6 +46,8 @@ namespace platf::launch_reveal {
     struct sighting_t {
       policy::clock::time_point time;
       std::shared_ptr<const frame_t> before;
+      // Not new, so it shows its own picture and not the desktop.
+      bool already_open {false};
     };
 
     class watcher_t {
@@ -76,7 +78,7 @@ namespace platf::launch_reveal {
         });
         processes_.refresh_game();
         for (const auto &window : enumerate_windows(processes_, {})) {
-          known_windows_.try_emplace(window.handle, sighting_t {start_, nullptr});
+          known_windows_.try_emplace(window.handle, sighting_t {start_, nullptr, true});
         }
         std::mutex mutex;
         std::condition_variable_any wake;
@@ -249,7 +251,7 @@ namespace platf::launch_reveal {
         forget_frame();
         known_windows_.clear();
         for (const auto &window : enumerate_windows(processes_, display_)) {
-          known_windows_.try_emplace(window.handle, sighting_t {now_, nullptr});
+          known_windows_.try_emplace(window.handle, sighting_t {now_, nullptr, true});
         }
         watch_frames(true);
       }
@@ -526,6 +528,8 @@ namespace platf::launch_reveal {
         const auto &sighting = known_windows_.at(game->handle);
         if (!game_first_seen_) {
           game_first_seen_ = sighting.time;
+        }
+        if (!baseline_) {
           baseline_ = sighting.before;
         }
         if (game->handle != game_window_) {
@@ -548,8 +552,9 @@ namespace platf::launch_reveal {
         // Allow for the polling delay: the window can be older than its first sighting.
         if (frame && frame->time >= game_window_since_ - poll_interval) {
           const auto detail = policy::detail_share(frame->cells, game->area);
+          const bool waited = now_ - *game_first_seen_ >= unknown_baseline_delay;
           // A new window can show the desktop until the application draws.
-          if (!baseline_ && (detail >= policy::minimum_detail || now_ - *game_first_seen_ >= unknown_baseline_delay)) {
+          if (!baseline_ && !sighting.already_open && (detail >= policy::minimum_detail || waited)) {
             baseline_ = frame;
             baseline_late_ = true;
             log("no picture from before the application window; comparing with the first one");
@@ -558,6 +563,8 @@ namespace platf::launch_reveal {
             result.detail = detail;
             result.changed = policy::changed_share(baseline_->cells, frame->cells, game->area);
             result.baseline_blank = policy::detail_share(baseline_->cells, game->area) < policy::minimum_detail;
+          } else if (waited) {
+            result.detail = detail;
           }
         }
         result.baseline_late = baseline_late_;
