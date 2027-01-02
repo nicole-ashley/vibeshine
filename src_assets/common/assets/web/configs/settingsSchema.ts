@@ -559,6 +559,24 @@ export const settingsCategories: SettingsCategory[] = [
         ],
       },
       {
+        id: 'launch_splash',
+        platform: 'windows',
+        fields: [
+          boolean('launch_splash'),
+          text('launch_splash_image', {
+            monospace: true,
+            visibleWhen: { key: 'launch_splash', equals: true },
+          }),
+          boolean('launch_splash_image_always', {
+            visibleWhen: { key: 'launch_splash', equals: true },
+          }),
+          text('launch_splash_color', {
+            monospace: true,
+            visibleWhen: { key: 'launch_splash', equals: true },
+          }),
+        ],
+      },
+      {
         id: 'everyday_remote_monitor',
         collapsed: true,
         link: '/settings?category=display#setting-virtual_display_max_clients',
@@ -1058,24 +1076,6 @@ export const settingsCategories: SettingsCategory[] = [
           number('app_focus_attempts', { min: 0, max: 100, step: 1 }),
           number('app_focus_timeout_secs', { min: 0, max: 300, step: 1 }),
           boolean('app_focus_exit_on_first'),
-        ],
-      },
-      {
-        id: 'launch_splash',
-        platform: 'windows',
-        fields: [
-          boolean('launch_splash'),
-          text('launch_splash_image', {
-            monospace: true,
-            visibleWhen: { key: 'launch_splash', equals: true },
-          }),
-          boolean('launch_splash_image_always', {
-            visibleWhen: { key: 'launch_splash', equals: true },
-          }),
-          text('launch_splash_color', {
-            monospace: true,
-            visibleWhen: { key: 'launch_splash', equals: true },
-          }),
         ],
       },
       {
