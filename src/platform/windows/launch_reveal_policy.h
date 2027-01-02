@@ -47,6 +47,8 @@ namespace platf::launch_reveal::policy {
   constexpr std::chrono::seconds maximum_taskbar_wait {15};
   // How long the first picture may count as the desktop when nothing was captured before the window.
   constexpr std::chrono::seconds maximum_baseline_doubt {10};
+  // A display that has just been set up can be black before it shows the desktop.
+  constexpr std::chrono::seconds first_blank_delay {1};
 
   /**
    * @brief Tightly packed 8-bit RGB picture.
@@ -185,6 +187,20 @@ namespace platf::launch_reveal::policy {
   };
 
   const char *state_name(state_e state);
+
+  /**
+   * @brief Skips a blank screen at the start of the capture, unless it lasts.
+   *
+   * Compared with a blank picture, the desktop would look like the application's first picture.
+   */
+  class first_picture_t {
+  public:
+    bool usable(clock::time_point now, const picture_t &picture);
+
+  private:
+    std::optional<clock::time_point> blank_since_;
+    bool usable_ {false};
+  };
 
   /**
    * @param painted Whether the window is known to have replaced the picture from before it.

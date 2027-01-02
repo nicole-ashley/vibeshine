@@ -577,6 +577,9 @@ namespace platf::launch_reveal {
         if (!frame || frame->time < start_ || (!frames_.empty() && frames_.newest() == frame)) {
           return;
         }
+        if (!first_picture_.usable(now_, frame->cells)) {
+          return;
+        }
         frames_.push(frame->time, frame);
       }
 
@@ -618,6 +621,7 @@ namespace platf::launch_reveal {
       HWND game_window_ {};
       policy::clock::time_point game_window_since_ {};
       std::optional<policy::clock::time_point> game_first_seen_;
+      policy::first_picture_t first_picture_;
       policy::history_t<std::shared_ptr<const frame_t>> frames_ {frame_history};
       std::shared_ptr<const frame_t> baseline_;
       bool baseline_late_ {false};

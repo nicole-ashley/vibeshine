@@ -92,6 +92,28 @@ namespace {
     EXPECT_EQ(classify(sample, minimum_window_coverage), state_e::ready);
   }
 
+  TEST(LaunchReveal, ABlankScreenAtTheStartIsSkippedUnlessItLasts) {
+    const auto start = clock::now();
+    const auto black = solid(64, 36, 0);
+    auto desktop = black;
+    paint(desktop, 10, 10, 30, 26, 200);
+
+    first_picture_t shown;
+    EXPECT_TRUE(shown.usable(start, desktop));
+    EXPECT_TRUE(shown.usable(start + 100ms, black));
+
+    first_picture_t late;
+    EXPECT_FALSE(late.usable(start, black));
+    EXPECT_FALSE(late.usable(start + 200ms, black));
+    EXPECT_TRUE(late.usable(start + 300ms, desktop));
+    EXPECT_TRUE(late.usable(start + 400ms, black));
+
+    first_picture_t loading;
+    EXPECT_FALSE(loading.usable(start, black));
+    EXPECT_FALSE(loading.usable(start + first_blank_delay - 1ms, black));
+    EXPECT_TRUE(loading.usable(start + first_blank_delay, black));
+  }
+
   TEST(LaunchReveal, AWindowFromBeforeTheFirstPictureMayStillShowTheDesktop) {
     const auto start = clock::now();
     observation_t seen {.window_present = true, .window = 1, .coverage = 1.0, .baseline_late = true};

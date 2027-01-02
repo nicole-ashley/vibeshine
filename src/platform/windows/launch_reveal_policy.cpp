@@ -209,6 +209,16 @@ namespace platf::launch_reveal::policy {
     return "unknown";
   }
 
+  bool first_picture_t::usable(const clock::time_point now, const picture_t &picture) {
+    if (!usable_) {
+      if (!blank_since_) {
+        blank_since_ = now;
+      }
+      usable_ = detail_share(picture, {}) >= minimum_detail || now - *blank_since_ >= first_blank_delay;
+    }
+    return usable_;
+  }
+
   state_e classify(const observation_t &observation, const double required_coverage, const bool painted) {
     if (!observation.window_present) {
       return state_e::no_window;

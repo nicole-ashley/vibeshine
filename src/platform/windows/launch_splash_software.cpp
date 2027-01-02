@@ -49,7 +49,8 @@ namespace platf::launch_splash_software {
       std::copy_n(img.data + static_cast<std::ptrdiff_t>(y) * img.row_pitch, row, &captured_[y * row]);
     }
     captured_at_ = launch_reveal::policy::clock::now();
-    published_ = false;
+    // Before the first capture there is only a black placeholder, which has no time.
+    published_ = !img.host_processing_timestamp;
     publish();
     return draw(*frame);
   }
