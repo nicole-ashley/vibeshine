@@ -40,7 +40,8 @@ namespace platf::launch_reveal::policy {
   // The picture has to last: windows flash other content while they open and resize.
   constexpr std::chrono::milliseconds required_ready_time {500};
   constexpr std::chrono::seconds reveal_timeout {45};
-  // A visible game window means that the game is loading, so it gets longer.
+  // A visible game window means that the game is loading, so it gets longer. Each new one is
+  // progress, so the time starts again.
   constexpr std::chrono::seconds loading_timeout {120};
   // Windows leaves the taskbar above a full-screen game that is too busy to respond.
   // Waited for only this long once the game responds, in case the taskbar is stuck there.
@@ -160,6 +161,7 @@ namespace platf::launch_reveal::policy {
     clock::time_point now;
     bool window_present {false};
     std::uintptr_t window {0};
+    std::optional<clock::time_point> window_since {};
     double coverage {0};
     double covered {0};
     bool under_taskbar {false};
@@ -239,6 +241,7 @@ namespace platf::launch_reveal::policy {
 
   private:
     clock::time_point start_;
+    clock::time_point newest_window_ {start_};
     double required_coverage_;
     std::optional<clock::time_point> ready_since_;
     std::optional<clock::time_point> under_taskbar_since_;
@@ -261,6 +264,8 @@ namespace platf::launch_reveal::policy {
   constexpr std::chrono::seconds slow_anti_cheat_delay {60};
   // A message box from the game waits for an answer.
   constexpr std::chrono::seconds dialog_delay {2};
+  // Anti-cheat programs can show one of their own for some seconds, which closes by itself.
+  constexpr std::chrono::seconds anti_cheat_dialog_delay {8};
   // A window that only looks like a message gets longer, in case it closes by itself.
   constexpr std::chrono::seconds likely_dialog_delay {5};
   // A launcher waits for the player once it has done nothing for this long.

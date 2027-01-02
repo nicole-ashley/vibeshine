@@ -206,6 +206,21 @@ namespace {
     EXPECT_EQ(reveal.update(drawn(start + loading_timeout, 0.2)), reveal_t::result_e::timeout);
   }
 
+  TEST(LaunchReveal, EachNewGameWindowStartsTheTimeoutAgain) {
+    const auto start = clock::now();
+    reveal_t reveal {start, fullscreen_coverage};
+    const auto at = [&](const clock::duration time, const clock::duration window_since) {
+      auto seen = drawn(start + time, 0.1);
+      seen.window_since = start + window_since;
+      return reveal.update(seen);
+    };
+    EXPECT_EQ(at(13s, 13s), reveal_t::result_e::waiting);
+    EXPECT_EQ(at(88s, 88s), reveal_t::result_e::waiting);
+    EXPECT_EQ(at(88s + loading_timeout - 1s, 88s), reveal_t::result_e::waiting);
+    // Going back to an older window is not progress.
+    EXPECT_EQ(at(88s + loading_timeout, 13s), reveal_t::result_e::timeout);
+  }
+
   TEST(LaunchReveal, DetailIgnoresEdgesAndCursorsButSeesASmallLogo) {
     auto title_bar = solid(64, 36, 255);
     paint(title_bar, 0, 0, 64, 1, 30);
@@ -536,6 +551,22 @@ namespace {
     activity.game_window_since = start + 65s;
     at(65s);
     EXPECT_EQ(at(67s), message_e::loading);
+  }
+
+  TEST(LaunchReveal, AMessageBoxDuringTheAntiCheatHasToStayLonger) {
+    const auto start = clock::now();
+    message_t message {start};
+    activity_t activity {.game_window = true, .game_window_since = start, .anti_cheat = true, .dialog_since = start + 10s};
+    const auto at = [&](const clock::duration time) {
+      activity.now = start + time;
+      message.update(activity);
+      return message.shown();
+    };
+    at(10s);
+    at(17s);
+    EXPECT_EQ(at(17900ms), message_e::starting_anti_cheat);
+    at(18s);
+    EXPECT_EQ(at(20s), message_e::needs_attention);
   }
 
   TEST(LaunchReveal, AStuckAntiCheatIsReportedAsSlow) {

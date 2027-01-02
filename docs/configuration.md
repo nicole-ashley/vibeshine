@@ -5505,7 +5505,7 @@ Lets GPU encoders read each Windows Graphics Capture frame directly from the cap
 
 ### launch_splash
 
-Covers a Windows stream with the application's artwork while the application starts, instead of showing the desktop and launchers. The splash fades away once the application fills the screen with its own picture, when a client presses any button, or after 45 seconds (120 while the application is visibly loading). That button press is not passed on to the host. If nothing tells which program was started, such as for a script that was added to Steam by hand, the first new window that fills the screen counts as the application. If the application, its store or Windows seems to wait for an answer, the splash says so.
+Covers a Windows stream with the application's artwork while the application starts, instead of showing the desktop and launchers. The splash fades away once the application fills the screen with its own picture, when a client presses any button, or after 45 seconds (120 after its newest window opened, while the application is visibly loading). That button press is not passed on to the host. If nothing tells which program was started, such as for a script that was added to Steam by hand, the first new window that fills the screen counts as the application. If the application, its store or Windows seems to wait for an answer, the splash says so.
 
 The splash returns when a full-screen application closes, or the last window it left open, such as its launcher, until the stream ends. It goes away early when the application opens another window, runs on without one for 60 seconds, or a client presses any button. If the stream goes on after the application has ended, it goes away after another 20 seconds.
 

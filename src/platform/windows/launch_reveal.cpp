@@ -540,6 +540,7 @@ namespace platf::launch_reveal {
 
         result.window_present = true;
         result.window = reinterpret_cast<std::uintptr_t>(game->handle);
+        result.window_since = game_window_since_;
         result.coverage = game->area.size();
         for (auto above = windows.begin(); above != game; ++above) {
           if (!above->passive && above->process.matched_by.empty()) {

@@ -289,7 +289,8 @@ namespace platf::launch_reveal::policy {
       return result_e::reveal;
     }
     // Keep watching after the timeout: a later signal shows the timeout was too short.
-    if (!timed_out_ && observation.now - start_ >= (observation.window_present ? loading_timeout : reveal_timeout)) {
+    newest_window_ = std::max(newest_window_, observation.window_since.value_or(start_));
+    if (!timed_out_ && (observation.window_present ? observation.now - newest_window_ >= loading_timeout : observation.now - start_ >= reveal_timeout)) {
       timed_out_ = true;
       return result_e::timeout;
     }
@@ -380,7 +381,7 @@ namespace platf::launch_reveal::policy {
     auto waiting = waiting_e::store;
     if (lasts(activity.frozen_since, not_responding_delay)) {
       next = message_e::not_responding;
-    } else if (lasts(activity.dialog_since, dialog_delay)) {
+    } else if (lasts(activity.dialog_since, activity.anti_cheat ? anti_cheat_dialog_delay : dialog_delay)) {
       next = message_e::needs_attention;
       waiting = waiting_e::game;
     } else if (lasts(activity.system_dialog_since, dialog_delay)) {
