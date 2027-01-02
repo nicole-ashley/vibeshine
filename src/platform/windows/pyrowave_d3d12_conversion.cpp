@@ -625,10 +625,11 @@ namespace pyrowave::d3d11 {
         return result_e::unsupported;
       }
       // The exact acquired interface and complete source lease were staged
-      // before AcquireSync. Mark unknown before the void asynchronous copy.
+      // before AcquireSync. The picture to copy can also be one drawn from that source.
+      // Mark unknown before the void asynchronous copy.
       producer_pending = true;
       producer_unknown = true;
-      if (source.srv) context11->CopyResource(bridge11.Get(), opened_source.Get());
+      if (source.srv) context11->CopyResource(bridge11.Get(), snapshot_source.Get());
       const auto ticket = ++producer_value;
       const HRESULT producer_status = context11->Signal(producer11.Get(), ticket);
       if (!submitted_check(producer_status, "signal source snapshot")) return result_e::failed;

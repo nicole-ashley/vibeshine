@@ -27,6 +27,7 @@ extern "C" {
 #include "input_geometry_policy.h"
 #include "input_scroll_policy.h"
 #include "input_validation_policy.h"
+#include "launch_splash_packets.h"
 #include "logging.h"
 #include "mouse_input.h"
 #include "platform/common.h"
@@ -256,6 +257,9 @@ namespace input {
         accumulated_vscroll_delta {},
         accumulated_hscroll_delta {} {
     }
+
+    // Only used by the input queue task.
+    launch_splash::input_filter_t splash_filter;
 
     // Keep track of alt+ctrl+shift key combo
     int shortcutFlags;
@@ -2022,11 +2026,14 @@ namespace input {
       }
     }
 
-    // Print the final input packet
-    input::print((void *) payload);
+    const bool forward = launch_splash::pass_packet(input->splash_filter, payload, input->gamepads.size());
+    if (forward) {
+      // Print the final input packet
+      input::print((void *) payload);
+    }
 
     // Send the batched input to the OS
-    switch (util::endian::little(payload->magic)) {
+    switch (forward ? util::endian::little(payload->magic) : 0) {
       case MOUSE_MOVE_REL_MAGIC_GEN5:
         passthrough(input, (PNV_REL_MOUSE_MOVE_PACKET) payload);
         break;

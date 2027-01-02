@@ -308,6 +308,7 @@ namespace {
   struct artwork_t {
     fs::path portrait;
     fs::path header;
+    fs::path hero;
     fs::path icon;
     std::string format;
   };
@@ -370,6 +371,16 @@ namespace {
     }
     if (out.header.empty()) {
       out.header = first_existing(grid_dirs, app_id, {"_hero.png", "_hero.jpg"});
+    }
+    out.hero = first_existing(grid_dirs, app_id, {"_hero.png", "_hero.jpg"});
+    if (out.hero.empty()) {
+      out.hero = first_existing(cache_dirs, app_id, {"_library_hero.jpg", "_library_hero.png", "_library_hero.webp"});
+    }
+    if (out.hero.empty()) {
+      out.hero = first_nested_existing(cache_dirs, app_id, {"library_hero.jpg", "library_hero.png", "library_hero.webp"});
+    }
+    if (out.hero.empty()) {
+      out.hero = first_hashed_nested_existing(cache_dirs, app_id, {"library_hero.jpg", "library_hero.png", "library_hero.webp"});
     }
     out.icon = first_existing(cache_dirs, app_id, {"_icon.jpg", "_icon.png", "_icon.webp"});
     if (out.icon.empty()) {
@@ -833,23 +844,44 @@ namespace {
     }
   }
 
-  void apply_shortcuts(const fs::path &config, std::map<std::uint32_t, platf::steam::game_t> &games) {
+  vdf_node read_shortcuts(const fs::path &config) {
     const auto path = config / "shortcuts.vdf";
     std::error_code ec;
     const auto size = fs::file_size(path, ec);
-    if (ec || !size || size > 8U * 1024U * 1024U || !regular(path)) return;
+    if (ec || !size || size > 8U * 1024U * 1024U || !regular(path)) return {};
     std::ifstream input(path, std::ios::binary);
     std::vector<std::uint8_t> bytes(size);
-    if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) return;
+    if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) return {};
 
-    vdf_node root;
     try {
       std::size_t offset = 0;
-      root = parse_binary_vdf(bytes, offset, bytes.size());
+      return parse_binary_vdf(bytes, offset, bytes.size());
     } catch (const std::exception &) {
       // A partial write for one account must not suppress other accounts.
-      return;
+      return {};
     }
+  }
+
+  // The Windows program in a shortcut's Exe field, or an empty path when it
+  // says nothing specific about the game: scripts, URIs, network paths, parts
+  // of Windows and programs directly on a drive.
+  fs::path specific_program(std::string exe) {
+    std::replace(exe.begin(), exe.end(), '\\', '/');
+    if (exe.starts_with('"')) {
+      exe = exe.substr(1, exe.find('"', 1) - 1);
+    }
+    auto lowered = exe;
+    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lowered.size() < 3 || lowered[0] < 'a' || lowered[0] > 'z' || lowered[1] != ':' || lowered[2] != '/' ||
+        !lowered.ends_with(".exe") || lowered.find('/', 3) == std::string::npos || lowered.find("/../") != std::string::npos ||
+        lowered.substr(2).starts_with("/windows/")) {
+      return {};
+    }
+    return fs::path(std::u8string(exe.begin(), exe.end()));
+  }
+
+  void apply_shortcuts(const fs::path &config, std::map<std::uint32_t, platf::steam::game_t> &games) {
+    const auto root = read_shortcuts(config);
     const auto *shortcuts = find_case_insensitive(root, "shortcuts");
     if (!shortcuts) return;
     for (const auto &[index, entry] : shortcuts->children) {
@@ -1152,7 +1184,8 @@ namespace platf::steam {
     return !default_library_roots().empty();
   }
 
-  std::vector<game_t> discover(const std::vector<fs::path> &requested_roots) {
+  // Zero finds every game.
+  static std::vector<game_t> discover_installed(const std::vector<fs::path> &requested_roots, const std::uint32_t only_app_id) {
 #ifdef _WIN32
     windows_discovery::discovery_scope scope;
 #endif
@@ -1190,6 +1223,9 @@ namespace platf::steam {
         }
         const auto filename = entry.path().filename().string();
         if (filename.rfind("appmanifest_", 0) != 0 || entry.path().extension() != ".acf") {
+          continue;
+        }
+        if (only_app_id != 0 && filename != "appmanifest_" + std::to_string(only_app_id) + ".acf") {
           continue;
         }
         std::ifstream input(entry.path());
@@ -1241,6 +1277,7 @@ namespace platf::steam {
         game.artwork_format = art.format;
         game.icon_path = art.icon;
         game.header_path = art.header;
+        game.hero_path = art.hero;
         auto [existing, inserted] = found.emplace(game.app_id, game);
         if (!inserted) {
           // A duplicate manifest can be reached through multiple roots. Keep
@@ -1262,6 +1299,9 @@ namespace platf::steam {
           }
           if (candidate.header_path.empty()) {
             candidate.header_path = other.header_path;
+          }
+          if (candidate.hero_path.empty()) {
+            candidate.hero_path = other.hero_path;
           }
           if (candidate.icon_path.empty()) {
             candidate.icon_path = other.icon_path;
@@ -1298,7 +1338,7 @@ namespace platf::steam {
       }
     }
     std::unordered_set<std::string> metadata_roots;
-    for (const auto &root : roots) {
+    for (const auto &root : only_app_id == 0 ? roots : std::vector<fs::path> {}) {
       const auto apps = steamapps_for(root);
       const auto steam_root = apps.empty() ? root : apps.parent_path();
       std::error_code ec;
@@ -1321,6 +1361,44 @@ namespace platf::steam {
       result.push_back(std::move(game));
     }
     return result;
+  }
+
+  std::vector<game_t> discover(const std::vector<fs::path> &requested_roots) {
+    return discover_installed(requested_roots, 0);
+  }
+
+  std::optional<game_t> find_installed(const std::uint32_t app_id) {
+    if (app_id == 0) {
+      return std::nullopt;
+    }
+    for (auto &game : discover_installed({}, app_id)) {
+      if (game.app_id == app_id) {
+        return std::move(game);
+      }
+    }
+    return std::nullopt;
+  }
+
+  fs::path shortcut_program(const std::uint32_t app_id, const std::vector<fs::path> &requested_roots) {
+    if (!is_shortcut(app_id)) return {};
+#ifdef _WIN32
+    windows_discovery::discovery_scope scope;
+#endif
+    for (const auto &root : requested_roots.empty() ? default_library_roots() : requested_roots) {
+      const auto apps = steamapps_for(root);
+      std::error_code ec;
+      for (const auto &user : fs::directory_iterator((apps.empty() ? root : apps.parent_path()) / "userdata", ec)) {
+        const auto shortcuts = read_shortcuts(user.path() / "config");
+        const auto *entries = find_case_insensitive(shortcuts, "shortcuts");
+        if (!entries) continue;
+        for (const auto &[index, entry] : entries->children) {
+          const auto *exe = find_case_insensitive(entry, "exe");
+          if (!exe || number(find_case_insensitive(entry, "appid")) != app_id) continue;
+          if (auto program = specific_program(exe->value); !program.empty()) return program;
+        }
+      }
+    }
+    return {};
   }
 
   std::vector<game_t> discover_catalog(const std::vector<fs::path> &requested_roots) {
@@ -1374,6 +1452,7 @@ namespace platf::steam {
         game.artwork_format = art.format;
         game.icon_path = art.icon;
         game.header_path = art.header;
+        game.hero_path = art.hero;
       }
       result.push_back(std::move(game));
     }

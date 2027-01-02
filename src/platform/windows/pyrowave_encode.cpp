@@ -21,6 +21,9 @@
 // local includes
 #include "display.h"
 #include "display_vram.h"
+#include "launch_reveal.h"
+#include "launch_reveal_frames.h"
+#include "launch_splash_renderer.h"
 #include "pyrowave_d3d11_core.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -156,8 +159,12 @@ namespace pyrowave::host {
           source.width = unsigned(img->width);
           source.height = unsigned(img->height);
           source.transfer = transfer_for(img->format);
-          source.rotate_texture_steps = rotate_texture_steps();
+          source.rotate_texture_steps = -display_turns();
         }
+        // The same picture is encoded again while nothing new is captured.
+        new_picture = img != last_img || img->frame_timestamp != last_frame_timestamp;
+        last_img = img;
+        last_frame_timestamp = img->frame_timestamp;
 
         out.clear();
         d3d11::frame_stats_t stats;
@@ -165,7 +172,16 @@ namespace pyrowave::host {
         if (params.framing == policy::framing_e::records) {
           frame_framing.max_frame_bytes = budget.bytes_per_frame();
         }
+        if (params.launch_splash) {
+          // The capture must not wait for the artwork while the frame is in use.
+          if (const auto frame = ::launch_splash::current()) {
+            splash_renderer.prepare_artwork(core->device(), *frame, display->width, display->height);
+          }
+        }
         const auto result = core->encode(source, budget.bytes_per_frame(), frame_framing, out, &stats);
+        if (params.launch_splash) {
+          reveal_tap.publish(context.Get(), {display->offset_x, display->offset_y, display->offset_x + display->width, display->offset_y + display->height}, display_turns());
+        }
         if (result == d3d11::result_e::failed) {
           failed = true;
           return -1;
@@ -197,6 +213,10 @@ namespace pyrowave::host {
         budget.on_frame(when);
         encode_rate_logger.collect_and_log(budget.frame_fps());
         budget_logger.collect_and_log(budget.bytes_per_frame());
+      }
+
+      bool splash_animating() const override {
+        return splash_visible || (params.launch_splash && ::launch_splash::current());
       }
 
     private:
@@ -280,17 +300,12 @@ namespace pyrowave::host {
         config.ten_bit = params.colorspace.bit_depth > 8;
         config.high_queue_priority = params.high_queue_priority;
         config.color_matrix = color_matrix_for(params.colorspace);
+#ifndef SUNSHINE_ENABLE_NV_TRUEHDR
         if (params.rtx_hdr) {
-#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
-          config.transform_rgb = [this](ID3D11Texture2D *input, d3d11::source_t &source) {
-            return convert_rtx_hdr(input, source);
-          };
-#else
           BOOST_LOG(error) << "PyroWave HDR conversion is unavailable in this build";
           return false;
-#endif
         }
-        config.shader_path = utf_utils::from_utf8(SUNSHINE_SHADERS_DIR "/convert_pyrowave_cs.hlsl");
+#endif
 #ifdef SUNSHINE_PYROWAVE_D3D12_CONVERSION
         // The D3D12 compute queue is the default conversion path. The HDR conversion
         // transform produces its own RGB texture and stays on D3D11. Setting
@@ -302,12 +317,30 @@ namespace pyrowave::host {
         }
         config.d3d12_conversion = !params.rtx_hdr && !force_d3d11;
 #endif
+        if (params.rtx_hdr || params.launch_splash) {
+          config.wants_transform = [this](const d3d11::source_t &source) {
+            return update_splash(source) || (params.rtx_hdr && source.srv);
+          };
+          config.transform_rgb = [this](ID3D11Texture2D *input, d3d11::source_t &source) {
+#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
+            if (params.rtx_hdr && input && !convert_rtx_hdr(input, source)) {
+              return false;
+            }
+#endif
+            if (splash_frame) {
+              draw_splash(source);
+            }
+            return true;
+          };
+        }
+        config.shader_path = utf_utils::from_utf8(SUNSHINE_SHADERS_DIR "/convert_pyrowave_cs.hlsl");
 
         core = d3d11::core_t::create(adapter.Get(), config, log_core_message);
         if (!core) {
           BOOST_LOG(error) << "PyroWave: encoder initialization failed"sv;
           return false;
         }
+        core->device()->GetImmediateContext(&context);
         BOOST_LOG(info) << "PyroWave encoder ready (Vulkan, D3D11 interop)"sv;
         return true;
       }
@@ -360,13 +393,86 @@ namespace pyrowave::host {
         return hdr ? d3d11::transfer_e::sdr_to_pq : d3d11::transfer_e::unorm;
       }
 
-      int rotate_texture_steps() const {
-        // Same convention as the vertex shaders of the other D3D11 converters.
+      int display_turns() const {
         const auto base = std::dynamic_pointer_cast<platf::dxgi::display_base_t>(display);
-        if (!base || base->display_rotation == DXGI_MODE_ROTATION_UNSPECIFIED) {
-          return 0;
+        return base ? platf::launch_splash_renderer::display_turns(base->display_rotation) : 0;
+      }
+
+      /**
+       * @brief Look at the captured picture while nothing can change it.
+       * @return Whether to draw the splash over it.
+       */
+      bool update_splash(const d3d11::source_t &source) {
+        splash_frame.reset();
+        if (!params.launch_splash) {
+          return false;
         }
-        return -int(base->display_rotation - 1);
+        platf::launch_reveal::cover_if_closed();
+        if (source.srv && new_picture) {
+          ComPtr<ID3D11Resource> resource;
+          ComPtr<ID3D11Texture2D> texture;
+          source.srv->GetResource(&resource);
+          if (resource && SUCCEEDED(resource.As(&texture))) {
+            reveal_tap.copy(core->device(), context.Get(), texture.Get());
+          }
+        }
+        splash_frame = ::launch_splash::current();
+        if (!splash_frame && splash_visible) {
+          splash_visible = false;
+          splash_renderer.release();
+        }
+        return splash_frame.has_value();
+      }
+
+      /**
+       * @brief Draw the splash over the picture. Leaves it alone when that is impossible.
+       */
+      void draw_splash(d3d11::source_t &source) {
+        const bool hdr = video::colorspace_is_hdr(params.colorspace);
+        platf::launch_splash_renderer::renderer_t::surface_t surface;
+        if (source.srv) {
+          ComPtr<ID3D11Resource> resource;
+          ComPtr<ID3D11Texture2D> texture;
+          source.srv->GetResource(&resource);
+          if (!resource || FAILED(resource.As(&texture))) {
+            return;
+          }
+          D3D11_TEXTURE2D_DESC desc {};
+          texture->GetDesc(&desc);
+          surface = {desc.Width, desc.Height, desc.Format};
+        } else {
+          surface = {static_cast<UINT>(display->width), static_cast<UINT>(display->height), hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM};
+          if (display_turns() % 2 != 0) {
+            std::swap(surface.width, surface.height);
+          }
+        }
+        if (!splash_sampler) {
+          D3D11_SAMPLER_DESC desc {};
+          desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+          desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+          desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+          desc.MaxLOD = D3D11_FLOAT32_MAX;
+          if (FAILED(core->device()->CreateSamplerState(&desc, &splash_sampler))) {
+            return;
+          }
+        }
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->PSSetSamplers(0, 1, splash_sampler.GetAddressOf());
+        // SDR white in HDR streams, per ITU-R BT.2408. scRGB counts in units of 80 nits.
+        const float white = hdr ? 203.0f / 80.0f / source.luminance_scale : 1.0f;
+        auto *drawn = splash_renderer.draw(core->device(), context.Get(), platf::dxgi::launch_splash_vertex_shader(), platf::dxgi::launch_splash_pixel_shader(), *splash_frame, source.srv, surface, display_turns(), white);
+        if (!drawn) {
+          return;
+        }
+        if (!source.srv) {
+          source.width = surface.width;
+          source.height = surface.height;
+          source.rotate_texture_steps = -display_turns();
+          source.transfer = hdr ? d3d11::transfer_e::pq : d3d11::transfer_e::unorm;
+        }
+        source.srv = drawn;
+        splash_visible = true;
+        ::launch_splash::mark_drawn();
       }
 
       session_params_t params;
@@ -375,6 +481,15 @@ namespace pyrowave::host {
       policy::budget_t budget;
       std::map<std::uint32_t, img_ctx_t> img_ctxs;
       std::unique_ptr<d3d11::core_t> core;
+      ComPtr<ID3D11DeviceContext> context;
+      const platf::img_t *last_img = nullptr;  // Only compared.
+      std::optional<std::chrono::steady_clock::time_point> last_frame_timestamp;
+      bool new_picture = false;
+      platf::launch_reveal::frame_tap_t reveal_tap;
+      platf::launch_splash_renderer::renderer_t splash_renderer;
+      std::optional<::launch_splash::frame_t> splash_frame;
+      ComPtr<ID3D11SamplerState> splash_sampler;
+      bool splash_visible = false;
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
       platf::rtx_hdr::runtime_t rtx_hdr_runtime;
       platf::dxgi::hdr_converter_t truehdr;

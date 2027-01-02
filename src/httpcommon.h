@@ -4,6 +4,12 @@
  */
 #pragma once
 
+// standard includes
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+
 // lib includes
 #include <curl/curl.h>
 
@@ -28,6 +34,16 @@ namespace http {
   creds_state user_creds_state(const std::string &file);
   int reload_user_creds(const std::string &file);
   bool download_file(const std::string &url, const std::string &file, long ssl_version = CURL_SSLVERSION_TLSv1_2);
+
+  /**
+   * @brief Limits for downloads from addresses that the host does not know. Also follows redirects, and rejects error pages and unencrypted addresses.
+   */
+  struct download_limits_t {
+    std::chrono::seconds time;
+    std::int64_t bytes;
+  };
+
+  bool download_file(const std::string &url, const std::string &file, long ssl_version, const std::optional<download_limits_t> &limits);
   bool configure_curl_tls(CURL *curl);
   std::string url_escape(const std::string &url);
   std::string url_get_host(const std::string &url);

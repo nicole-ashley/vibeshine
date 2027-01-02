@@ -25,7 +25,11 @@ extern "C" {
 // lib includes
 #include "display.h"
 #include "display_vram.h"
+#include "half_float.h"
 #include "ipc/ipc_session.h"
+#include "launch_reveal.h"
+#include "launch_reveal_frames.h"
+#include "launch_splash_renderer.h"
 #include "misc.h"
 #include "wgc_capture_policy.h"
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
@@ -135,6 +139,8 @@ namespace platf::dxgi {
     return blend;
   }
 
+  blob_t launch_splash_ps_hlsl;
+  blob_t launch_splash_vs_hlsl;
   blob_t convert_yuv420_packed_uv_type0_ps_hlsl;
   blob_t convert_yuv420_packed_uv_type0_ps_linear_hlsl;
   blob_t convert_yuv420_packed_uv_type0_ps_perceptual_quantizer_hlsl;
@@ -211,35 +217,6 @@ namespace platf::dxgi {
                           static_cast<double>(code) / 1023.0 :
                           (static_cast<double>(code) - 64.0) / 876.0;
       return pq_to_nits(std::clamp(pq, 0.0, 1.0));
-    }
-
-    float half_to_float(std::uint16_t half) {
-      const std::uint32_t sign = static_cast<std::uint32_t>(half & 0x8000u) << 16;
-      int exponent = (half & 0x7C00u) >> 10;
-      std::uint32_t mantissa = half & 0x03FFu;
-
-      std::uint32_t bits = 0;
-      if (exponent == 0) {
-        if (mantissa == 0) {
-          bits = sign;
-        } else {
-          while ((mantissa & 0x0400u) == 0) {
-            mantissa <<= 1;
-            --exponent;
-          }
-          ++exponent;
-          mantissa &= ~0x0400u;
-          bits = sign | (static_cast<std::uint32_t>(exponent + 127 - 15) << 23) | (mantissa << 13);
-        }
-      } else if (exponent == 31) {
-        bits = sign | 0x7F800000u | (mantissa << 13);
-      } else {
-        bits = sign | (static_cast<std::uint32_t>(exponent + 127 - 15) << 23) | (mantissa << 13);
-      }
-
-      float value = 0.0f;
-      std::memcpy(&value, &bits, sizeof(value));
-      return value;
     }
   }  // namespace
 #endif
@@ -504,8 +481,192 @@ namespace platf::dxgi {
       display = std::move(restored_display);
     }
 
-    int convert(platf::img_t &img_base, platf::converted_frame_t &converted) {
+    /**
+     * @brief Draw one prepared picture into the encoder's texture.
+     */
+    template<class Input, class YViewports, class UVViewport>
+    void draw_to_output(Input &input, YViewports &y_or_yuv_viewports, UVViewport &uv_viewport, DXGI_FORMAT input_format, bool sdr_to_pq, bool truehdr_peak_expand) {
+      device_ctx->PSSetShaderResources(0, 1, &input);
+      ID3D11Buffer *conversion_params_buffer = sdr_to_pq ? sdr_to_pq_params.get() : nullptr;
+#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
+      if (truehdr_peak_expand) {
+        conversion_params_buffer = truehdr_peak_params.get();
+      }
+#else
+      (void) truehdr_peak_expand;
+#endif
+      device_ctx->PSSetConstantBuffers(1, 1, &conversion_params_buffer);
+
+      // Draw Y/YUV
+      device_ctx->OMSetRenderTargets(1, &out_Y_or_YUV_rtv, nullptr);
+      device_ctx->VSSetShader(convert_Y_or_YUV_vs.get(), nullptr, 0);
+      auto *y_or_yuv_ps = convert_Y_or_YUV_ps.get();
+      if (input_format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        y_or_yuv_ps = convert_Y_or_YUV_fp16_ps.get();
+#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
+        if (truehdr_peak_expand) {
+          y_or_yuv_ps = convert_Y_or_YUV_truehdr_peak_ps.get();
+        }
+#endif
+      } else if (sdr_to_pq && convert_Y_or_YUV_sdr_to_pq_ps) {
+        y_or_yuv_ps = convert_Y_or_YUV_sdr_to_pq_ps.get();
+      }
+      device_ctx->PSSetShader(y_or_yuv_ps, nullptr, 0);
+      auto viewport_count = (format == DXGI_FORMAT_R16_UINT) ? 3 : 1;
+      assert(viewport_count <= y_or_yuv_viewports.size());
+      device_ctx->RSSetViewports(viewport_count, y_or_yuv_viewports.data());
+      device_ctx->Draw(3 * viewport_count, 0);  // vertex shader will spread vertices across viewports
+
+      // Draw UV if needed
+      if (out_UV_rtv) {
+        assert(format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010);
+        device_ctx->OMSetRenderTargets(1, &out_UV_rtv, nullptr);
+        device_ctx->VSSetShader(convert_UV_vs.get(), nullptr, 0);
+        auto *uv_ps = convert_UV_ps.get();
+        if (input_format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+          uv_ps = convert_UV_fp16_ps.get();
+#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
+          if (truehdr_peak_expand) {
+            uv_ps = convert_UV_truehdr_peak_ps.get();
+          }
+#endif
+        } else if (sdr_to_pq && convert_UV_sdr_to_pq_ps) {
+          uv_ps = convert_UV_sdr_to_pq_ps.get();
+        }
+        device_ctx->PSSetShader(uv_ps, nullptr, 0);
+        device_ctx->RSSetViewports(1, &uv_viewport);
+        device_ctx->Draw(3, 0);
+      }
+    }
+
+    bool clear_output_to_black() {
+      if (!ensure_black_texture_for_rtv_clear()) {
+        return false;
+      }
+      draw_to_output(black_texture_for_clear_srv, out_Y_or_YUV_viewports_for_clear, out_UV_viewport_for_clear, DXGI_FORMAT_B8G8R8A8_UNORM, false, false);
+      rtvs_cleared = true;
+      if (dynamic_output_textures && output_texture) {
+        auto target = output_targets.find(output_texture);
+        if (target != output_targets.end()) {
+          target->second.cleared = true;
+        }
+      }
+      ID3D11ShaderResourceView *none = nullptr;
+      device_ctx->PSSetShaderResources(0, 1, &none);
+      return true;
+    }
+
+    /**
+     * @brief What the last captured picture needs on its way to the encoder.
+     */
+    struct splash_input_t {
+      bool sdr_to_pq {false};
+      bool peak_expand {false};
+    };
+
+    /**
+     * @brief Draw the splash over the captured picture.
+     * @param captured Null when there is none yet.
+     * @return What to encode, or null when the splash cannot be drawn.
+     */
+    ID3D11ShaderResourceView *draw_splash(const ::launch_splash::frame_t &frame, ID3D11ShaderResourceView *captured, const platf::launch_splash_renderer::renderer_t::surface_t &surface, bool peak_expand) {
+      // SDR white in HDR streams, per ITU-R BT.2408. scRGB counts in units of 80 nits.
+      float white = output_is_hdr ? 203.0f / 80.0f : 1.0f;
+#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
+      if (peak_expand) {
+        white /= truehdr_peak_luminance_scale;
+      }
+#else
+      (void) peak_expand;
+#endif
+      auto *result = splash_renderer.draw(device.get(), device_ctx.get(), launch_splash_vs_hlsl.get(), launch_splash_ps_hlsl.get(), frame, captured, surface, display_turns(), white);
+      if (result) {
+        ::launch_splash::mark_drawn();
+        splash_visible = true;
+      }
+      return result;
+    }
+
+    /**
+     * @brief The size of the picture that the encoder normally receives.
+     */
+    platf::launch_splash_renderer::renderer_t::surface_t empty_splash_surface() const {
+      auto width = static_cast<UINT>(display ? display->width : detached_display_width);
+      auto height = static_cast<UINT>(display ? display->height : detached_display_height);
+      if (display_turns() % 2 != 0) {
+        std::swap(width, height);
+      }
+      return {
+        width,
+        height,
+        output_is_hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM
+      };
+    }
+
+    // A rotated display's captured picture is turned, unlike the splash and desktop coordinates.
+    int display_turns() const {
+      return platf::launch_splash_renderer::display_turns(display ? display->display_rotation : detached_display_rotation);
+    }
+
+    bool splash_animating() const {
+      return splash_visible || ::launch_splash::current();
+    }
+
+    void publish_to_reveal() {
+      if (display) {
+        reveal_tap.publish(device_ctx.get(), {display->offset_x, display->offset_y, display->offset_x + display->width, display->offset_y + display->height}, display_turns());
+      }
+    }
+
+    /**
+     * @brief Update the encoder's texture without a new captured picture.
+     */
+    int redraw_splash(platf::converted_frame_t &converted) {
       converted = {};
+      publish_to_reveal();
+      const auto frame = ::launch_splash::current();
+      auto *input = splash_renderer.remembered();
+      auto surface = input ? splash_renderer.remembered_surface() : empty_splash_surface();
+      const auto conversion = input ? splash_input : splash_input_t {};
+      if (frame) {
+        if (auto *with_splash = draw_splash(*frame, input, surface, conversion.peak_expand)) {
+          input = with_splash;
+        }
+      }
+      // The first frame in a new output texture needs its black bars. Without any picture
+      // the whole output has to be black.
+      if ((!rtvs_cleared || !input) && !clear_output_to_black()) {
+        return -1;
+      }
+      if (input) {
+        draw_to_output(input, out_Y_or_YUV_viewports, out_UV_viewport, surface.format, conversion.sdr_to_pq, conversion.peak_expand);
+        ID3D11ShaderResourceView *none = nullptr;
+        device_ctx->PSSetShaderResources(0, 1, &none);
+      }
+      if (dynamic_output_textures) {
+        device_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+      }
+      if (!frame) {
+        end_splash();
+      }
+      return 0;
+    }
+
+    void end_splash() {
+      splash_visible = false;
+      splash_renderer.release();
+    }
+
+    /**
+     * @param splash_allowed Whether this stream shows the display that applications are launched on.
+     */
+    int convert(platf::img_t &img_base, platf::converted_frame_t &converted, bool splash_allowed) {
+      converted = {};
+      auto splash_frame = splash_allowed ? ::launch_splash::current() : std::nullopt;
+      const bool splash_ended = !splash_frame && splash_visible;
+      if (splash_ended) {
+        end_splash();
+      }
 
       // Garbage collect mapped capture images whose weak references have expired
       for (auto it = img_ctx_map.begin(); it != img_ctx_map.end();) {
@@ -518,57 +679,7 @@ namespace platf::dxgi {
 
       auto &img = (img_d3d_t &) img_base;
       auto draw = [&](auto &input, auto &y_or_yuv_viewports, auto &uv_viewport, DXGI_FORMAT input_format, bool sdr_to_pq, bool truehdr_peak_expand) {
-        device_ctx->PSSetShaderResources(0, 1, &input);
-        ID3D11Buffer *conversion_params_buffer = sdr_to_pq ? sdr_to_pq_params.get() : nullptr;
-#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
-        if (truehdr_peak_expand) {
-          conversion_params_buffer = truehdr_peak_params.get();
-        }
-#else
-        (void) truehdr_peak_expand;
-#endif
-        device_ctx->PSSetConstantBuffers(1, 1, &conversion_params_buffer);
-
-        // Draw Y/YUV
-        device_ctx->OMSetRenderTargets(1, &out_Y_or_YUV_rtv, nullptr);
-        device_ctx->VSSetShader(convert_Y_or_YUV_vs.get(), nullptr, 0);
-        auto *y_or_yuv_ps = convert_Y_or_YUV_ps.get();
-        if (input_format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-          y_or_yuv_ps = convert_Y_or_YUV_fp16_ps.get();
-#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
-          if (truehdr_peak_expand) {
-            y_or_yuv_ps = convert_Y_or_YUV_truehdr_peak_ps.get();
-          }
-#endif
-        } else if (sdr_to_pq && convert_Y_or_YUV_sdr_to_pq_ps) {
-          y_or_yuv_ps = convert_Y_or_YUV_sdr_to_pq_ps.get();
-        }
-        device_ctx->PSSetShader(y_or_yuv_ps, nullptr, 0);
-        auto viewport_count = (format == DXGI_FORMAT_R16_UINT) ? 3 : 1;
-        assert(viewport_count <= y_or_yuv_viewports.size());
-        device_ctx->RSSetViewports(viewport_count, y_or_yuv_viewports.data());
-        device_ctx->Draw(3 * viewport_count, 0);  // vertex shader will spread vertices across viewports
-
-        // Draw UV if needed
-        if (out_UV_rtv) {
-          assert(format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010);
-          device_ctx->OMSetRenderTargets(1, &out_UV_rtv, nullptr);
-          device_ctx->VSSetShader(convert_UV_vs.get(), nullptr, 0);
-          auto *uv_ps = convert_UV_ps.get();
-          if (input_format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-            uv_ps = convert_UV_fp16_ps.get();
-#ifdef SUNSHINE_ENABLE_NV_TRUEHDR
-            if (truehdr_peak_expand) {
-              uv_ps = convert_UV_truehdr_peak_ps.get();
-            }
-#endif
-          } else if (sdr_to_pq && convert_UV_sdr_to_pq_ps) {
-            uv_ps = convert_UV_sdr_to_pq_ps.get();
-          }
-          device_ctx->PSSetShader(uv_ps, nullptr, 0);
-          device_ctx->RSSetViewports(1, &uv_viewport);
-          device_ctx->Draw(3, 0);
-        }
+        draw_to_output(input, y_or_yuv_viewports, uv_viewport, input_format, sdr_to_pq, truehdr_peak_expand);
       };
 
       auto unbind_shader_resource = [&]() {
@@ -580,25 +691,15 @@ namespace platf::dxgi {
         device_ctx->OMSetRenderTargets(0, nullptr, nullptr);
       };
 
-      auto clear_output_to_black = [&]() -> bool {
-        if (!ensure_black_texture_for_rtv_clear()) {
-          return false;
-        }
-
-        draw(black_texture_for_clear_srv, out_Y_or_YUV_viewports_for_clear, out_UV_viewport_for_clear, DXGI_FORMAT_B8G8R8A8_UNORM, false, false);
-        rtvs_cleared = true;
-        if (dynamic_output_textures && output_texture) {
-          auto target = output_targets.find(output_texture);
-          if (target != output_targets.end()) {
-            target->second.cleared = true;
-          }
-        }
-        unbind_shader_resource();
-        return true;
-      };
-
       if (img.blank) {
         const bool cleared = clear_output_to_black();
+        if (cleared && splash_frame) {
+          const auto surface = empty_splash_surface();
+          if (auto *input = draw_splash(*splash_frame, nullptr, surface, false)) {
+            draw_to_output(input, out_Y_or_YUV_viewports, out_UV_viewport, surface.format, false, false);
+            unbind_shader_resource();
+          }
+        }
         if (dynamic_output_textures) {
           unbind_render_targets();
         }
@@ -644,6 +745,11 @@ namespace platf::dxgi {
         (void) release_encoder_mutex_now();
       });
 
+      // The picture cannot change any more, so it still shows a window that is open now.
+      if (splash_allowed && platf::launch_reveal::cover_if_closed()) {
+        splash_frame = ::launch_splash::current();
+      }
+
       // An image that aliases the WGC helper's shared texture can hold a newer
       // frame than the one the capture thread claimed: the helper may publish
       // again before this lock. Holding the keyed mutex pins the pixels, so
@@ -654,7 +760,7 @@ namespace platf::dxgi {
         std::uint64_t frame_qpc = 0;
         const bool record_readable = img.direct_frame_record->read(frame_id, frame_qpc);
         const auto direct_frame = wgc_policy::classify_direct_frame(direct_frame_cursor, record_readable, img.direct_frame_record->generation(), frame_id);
-        if (direct_frame != wgc_policy::direct_frame_e::convert) {
+        if (wgc_policy::skips_direct_frame(direct_frame, splash_frame.has_value(), splash_ended)) {
           if (direct_frame == wgc_policy::direct_frame_e::unreadable) {
             // Without the record this device cannot tell which frame it holds.
             // Skip it like a repeat; the stuck state stays visible in the log.
@@ -672,6 +778,10 @@ namespace platf::dxgi {
           converted.frame_timestamp = now - qpc_time_difference(qpc_counter(), static_cast<std::int64_t>(frame_qpc));
           converted.host_processing_timestamp = now;
         }
+      }
+
+      if (splash_allowed) {
+        reveal_tap.copy(device.get(), device_ctx.get(), img_ctx.encoder_texture.get());
       }
 
       // Clear render target view(s) once so that the aspect ratio mismatch "bars" appear black
@@ -867,8 +977,18 @@ namespace platf::dxgi {
         truehdr_live_readback_request.reset();
       }
 #endif
+      ID3D11ShaderResourceView *encode_input = *encode_input_res;
+      if (splash_frame) {
+        if (splash_renderer.remember(device.get(), device_ctx.get(), encode_input)) {
+          splash_input = {encode_input_sdr_to_pq, encode_input_truehdr_peak_expand};
+          const auto surface = splash_renderer.remembered_surface();
+          if (auto *with_splash = draw_splash(*splash_frame, encode_input, surface, encode_input_truehdr_peak_expand)) {
+            encode_input = with_splash;
+          }
+        }
+      }
       draw(
-        *encode_input_res,
+        encode_input,
         out_Y_or_YUV_viewports,
         out_UV_viewport,
         encode_input_format,
@@ -891,6 +1011,10 @@ namespace platf::dxgi {
       }
 
       unbind_shader_resource();
+
+      if (splash_allowed) {
+        publish_to_reveal();
+      }
 
       return 0;
     }
@@ -1086,6 +1210,7 @@ namespace platf::dxgi {
 #endif
 
     void apply_colorspace(const ::video::sunshine_colorspace_t &colorspace, bool rtx_hdr_active) {
+      output_is_hdr = ::video::colorspace_is_hdr(colorspace);
 #ifdef SUNSHINE_ENABLE_NV_TRUEHDR
       // Remember whether we are emitting HDR, so the convert step knows it may need to
       // synthesize HDR from an SDR capture via TrueHDR.
@@ -1579,6 +1704,12 @@ namespace platf::dxgi {
       return 0;
     }
 
+    bool output_is_hdr {false};
+    platf::launch_reveal::frame_tap_t reveal_tap;
+    platf::launch_splash_renderer::renderer_t splash_renderer;
+    splash_input_t splash_input;
+    bool splash_visible {false};
+
     struct encoder_img_ctx_t {
       // Used to determine if the underlying texture changes.
       // Not safe for actual use by the encoder!
@@ -2028,7 +2159,15 @@ namespace platf::dxgi {
     }
 
     int convert(platf::img_t &img_base) override {
-      return base.convert(img_base, converted_frame);
+      return base.convert(img_base, converted_frame, launch_splash);
+    }
+
+    bool splash_animating() const override {
+      return launch_splash && base.splash_animating();
+    }
+
+    int redraw_splash() override {
+      return base.redraw_splash(converted_frame);
     }
 
     void apply_colorspace() override {
@@ -2166,7 +2305,15 @@ namespace platf::dxgi {
     }
 
     int convert(platf::img_t &img_base) override {
-      return base.convert(img_base, converted_frame);
+      return base.convert(img_base, converted_frame, launch_splash);
+    }
+
+    bool splash_animating() const override {
+      return launch_splash && base.splash_animating();
+    }
+
+    int redraw_splash() override {
+      return base.redraw_splash(converted_frame);
     }
 
   private:
@@ -2405,8 +2552,25 @@ namespace platf::dxgi {
         return -1;
       }
 
-      const auto result = base.convert(img_base, converted_frame);
+      const auto result = base.convert(img_base, converted_frame, launch_splash);
       if (result != 0 || converted_frame.repeats_previous) {
+        amf_d3d->cancel_input_texture_for_render();
+      }
+      return result;
+    }
+
+    bool splash_animating() const override {
+      return launch_splash && base.splash_animating();
+    }
+
+    int redraw_splash() override {
+      auto *render_target = amf_d3d->acquire_input_texture_for_render();
+      if (!render_target || base.set_output_texture(render_target) != 0) {
+        amf_d3d->cancel_input_texture_for_render();
+        return -1;
+      }
+      const auto result = base.redraw_splash(converted_frame);
+      if (result != 0) {
         amf_d3d->cancel_input_texture_for_render();
       }
       return result;
@@ -3281,6 +3445,9 @@ namespace platf::dxgi {
     compile_pixel_shader_helper(cursor_ps);
     compile_pixel_shader_helper(cursor_ps_normalize_white);
     compile_vertex_shader_helper(cursor_vs);
+    // Streams work without these: the splash is just not drawn.
+    launch_splash_ps_hlsl = compile_pixel_shader(SUNSHINE_SHADERS_DIR "/launch_splash_ps.hlsl");
+    launch_splash_vs_hlsl = compile_vertex_shader(SUNSHINE_SHADERS_DIR "/launch_splash_vs.hlsl");
 
     BOOST_LOG(info) << "Compiled shaders"sv;
 
@@ -3288,5 +3455,13 @@ namespace platf::dxgi {
 #undef compile_pixel_shader_helper
 
     return 0;
+  }
+
+  ID3DBlob *launch_splash_vertex_shader() {
+    return launch_splash_vs_hlsl.get();
+  }
+
+  ID3DBlob *launch_splash_pixel_shader() {
+    return launch_splash_ps_hlsl.get();
   }
 }  // namespace platf::dxgi

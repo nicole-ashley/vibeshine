@@ -111,6 +111,56 @@
             >
               {{ t('_common.elevated') }}
             </n-checkbox>
+            <div v-if="isWindows && !isRemoteMonitor" class="md:col-span-2 space-y-2">
+              <label class="text-xs font-semibold" for="app-launch-splash">{{
+                t('apps.launch_splash')
+              }}</label>
+              <n-select
+                id="app-launch-splash"
+                v-model:value="form.launchSplash"
+                :options="launchSplashOptions"
+                size="small"
+              />
+              <p class="text-[11px] opacity-60">{{ t('apps.launch_splash_desc') }}</p>
+              <n-input
+                v-if="form.launchSplash === 'image'"
+                v-model:value="form.launchSplashImage"
+                size="small"
+                :placeholder="t('apps.launch_splash_image_path_desc')"
+                :input-props="{ 'aria-label': t('apps.launch_splash_image_path') }"
+              />
+              <label
+                v-if="form.launchSplash === 'plain'"
+                class="flex items-center gap-2 text-sm"
+              >
+                <input v-model="launchSplashColorModel" type="color" />
+                {{ t('apps.launch_splash_color') }}
+              </label>
+              <n-checkbox
+                v-if="form.launchSplash !== 'off'"
+                v-model:checked="form.launchSplashHideName"
+                size="small"
+              >
+                <div class="flex flex-col">
+                  <span>{{ t('apps.launch_splash_hide_name') }}</span>
+                  <span class="text-[11px] opacity-60">{{
+                    t('apps.launch_splash_hide_name_desc')
+                  }}</span>
+                </div>
+              </n-checkbox>
+              <n-checkbox
+                v-if="form.launchSplash !== 'off'"
+                v-model:checked="form.launchSplashAnyWindow"
+                size="small"
+              >
+                <div class="flex flex-col">
+                  <span>{{ t('apps.launch_splash_any_window') }}</span>
+                  <span class="text-[11px] opacity-60">{{
+                    t('apps.launch_splash_any_window_desc')
+                  }}</span>
+                </div>
+              </n-checkbox>
+            </div>
             <n-checkbox
               v-if="isWindows && !isRemoteMonitor"
               v-model:checked="displayOverrideEnabled"
@@ -564,6 +614,11 @@ function fresh(): AppForm {
     excludeGlobalPrepCmd: false,
     configOverrides: {},
     elevated: false,
+    launchSplash: 'auto',
+    launchSplashImage: '',
+    launchSplashColor: '',
+    launchSplashAnyWindow: false,
+    launchSplashHideName: false,
     autoDetach: true,
     waitAll: true,
     frameGenLimiterFix: false,
@@ -914,6 +969,11 @@ function fromServerApp(src?: ServerApp | null): AppForm {
     excludeGlobalPrepCmd: !!src['exclude-global-prep-cmd'],
     configOverrides: rtxHdrOverrides.rest,
     elevated: !!src.elevated,
+    launchSplash: String(src['launch-splash'] || 'auto'),
+    launchSplashImage: String(src['launch-splash-image'] ?? ''),
+    launchSplashColor: String(src['launch-splash-color'] ?? ''),
+    launchSplashAnyWindow: !!src['launch-splash-any-window'],
+    launchSplashHideName: !!src['launch-splash-hide-name'],
     autoDetach: src['auto-detach'] !== undefined ? !!src['auto-detach'] : base.autoDetach,
     waitAll: src['wait-all'] !== undefined ? !!src['wait-all'] : base.waitAll,
     frameGenLimiterFix:
@@ -970,6 +1030,13 @@ function toServerPayload(f: AppForm): Record<string, any> {
       ? { 'config-overrides': configOverridesPayload }
       : {}),
     elevated: !!f.elevated,
+    'launch-splash': f.launchSplash || 'auto',
+    ...(f.launchSplashImage.trim()
+      ? { 'launch-splash-image': f.launchSplashImage.trim().replace(/"/g, '') }
+      : {}),
+    ...(f.launchSplashColor ? { 'launch-splash-color': f.launchSplashColor } : {}),
+    'launch-splash-any-window': !!f.launchSplashAnyWindow,
+    'launch-splash-hide-name': !!f.launchSplashHideName,
     'auto-detach': !!f.autoDetach,
     'wait-all': !!f.waitAll,
     'gen1-framegen-fix': false,
@@ -1934,6 +2001,20 @@ async function useCover(cover: CoverCandidate) {
 
 // Platform + Playnite detection
 const configStore = useConfigStore();
+const launchSplashOptions = computed(() =>
+  ['auto', 'image', 'plain', 'off'].map((value) => ({
+    value,
+    label: t(`apps.launch_splash_${value}`),
+  })),
+);
+const launchSplashColorModel = computed({
+  get: () =>
+    form.value.launchSplashColor ||
+    String((configStore.config as any)?.launch_splash_color || '#181a1f'),
+  set: (value: string) => {
+    form.value.launchSplashColor = value;
+  },
+});
 const isWindows = computed(
   () => (configStore.metadata?.platform || '').toLowerCase() === 'windows',
 );

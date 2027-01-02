@@ -104,7 +104,7 @@ struct D3D12_SHADER_RESOURCE_VIEW_DESC {
 struct ID3D11Resource { virtual ~ID3D11Resource() = default; };
 struct ID3D11Texture2D: ID3D11Resource {
   void GetDesc(D3D11_TEXTURE2D_DESC *desc) { *desc = {}; if (mode("source-unsupported")) desc->Format = 99; }
-} source_texture, snapshot_texture;
+} source_texture, captured_texture, snapshot_texture;
 template<class T> struct ComPtr {
   T *value = nullptr;
   T *Get() const { return value; }
@@ -265,7 +265,7 @@ int main(int argc, char **argv) {
   fence_leaf_t producer11, producer, output, retirement; queue_leaf_t queue; ID3D11ShaderResourceView srv;
   core_leaf_t core;
   core.device11.value = &device11; core.device.value = &device; core.context11.value = &context;
-  core.bridge11.value = &snapshot_texture; core.opened_source.value = &source_texture; core.bridge.value = &bridge_resource;
+  core.bridge11.value = &snapshot_texture; core.opened_source.value = &captured_texture; core.bridge.value = &bridge_resource;
   for (int i = 0; i < 3; ++i) core.planes[i].value = &plane_resources[i];
   core.allocator.value = &allocator; core.list.value = &list; core.root.value = &root;
   core.heap.value = &heap; core.producer11.value = &producer11; core.producer.value = &producer;
@@ -354,7 +354,7 @@ def main():
     check, prepare, producer_finished, consumer_finished, finished, convert = bodies(path)
     source_bodies = [check, prepare, producer_finished, consumer_finished, finished, convert]
     variants = [('corrected', source_bodies, CASES, [])]
-    copy = '    if (source.srv) context11->CopyResource(bridge11.Get(), opened_source.Get());'
+    copy = '    if (source.srv) context11->CopyResource(bridge11.Get(), snapshot_source.Get());'
     early = convert.replace(copy, '').replace('        if (!check(allocator->Reset()', copy + '\n        if (!check(allocator->Reset()', 1)
     heap = convert.replace('std::array<D3D12_RESOURCE_BARRIER, 1 + std::tuple_size<decltype(planes)>::value> barriers {};', 'std::vector<D3D12_RESOURCE_BARRIER> barriers(4);')
     omit_close = convert.replace('        if (!check(list->Close(), "close conversion commands")) {\n          return result_e::unsupported;\n        }', '        list->Close();')

@@ -233,6 +233,33 @@ TEST(SteamArtwork, FetchesFullPortraitOnceAndReusesStableCache) {
   fs::remove_all(root, ec);
 }
 
+TEST(SteamArtwork, KeepsLocalHeroInItsOriginalFormat) {
+  const auto root = test_root();
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  const auto source = root / "library_hero.jpg";
+  std::ofstream(source, std::ios::binary).write(reinterpret_cast<const char *>(one_pixel_png), sizeof(one_pixel_png));
+  platf::steam::game_t game;
+  game.app_id = 9010;
+  game.hero_path = source;
+  std::vector<platf::steam::game_t> games {game};
+  const auto offline = [](const std::string &) -> std::optional<std::vector<std::uint8_t>> {
+    return std::nullopt;
+  };
+  platf::steam::artwork::prepare(games, root / "appdata", offline);
+  const auto cached = platf::steam::artwork::hero_cache_path(root / "appdata", 9010);
+  EXPECT_EQ(png_size(cached), std::make_pair(1U, 1U));
+
+  // A broken or missing source keeps the last usable picture.
+  std::ofstream(source, std::ios::binary | std::ios::trunc) << "not a picture";
+  platf::steam::artwork::prepare(games, root / "appdata", offline);
+  EXPECT_EQ(png_size(cached), std::make_pair(1U, 1U));
+  fs::remove(source, ec);
+  platf::steam::artwork::prepare(games, root / "appdata", offline);
+  EXPECT_EQ(png_size(cached), std::make_pair(1U, 1U));
+  fs::remove_all(root, ec);
+}
+
 TEST(SteamArtwork, FailedRemoteFetchKeepsUsableLocalFallback) {
   const auto root = test_root();
   std::error_code ec;

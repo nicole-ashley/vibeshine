@@ -53,6 +53,11 @@ struct worker_t {
     }
   }
 } task_pool;
+namespace launch_splash {
+  // No splash: every packet goes on to the host.
+  struct input_filter_t {};
+  bool pass_packet(input_filter_t &, PNV_INPUT_HEADER, std::size_t) { return true; }
+}
 namespace input {
   using bytes_t = std::vector<std::uint8_t>;
   std::vector<bytes_t> dispatched;
@@ -62,6 +67,7 @@ namespace input {
     std::atomic_bool input_queue_task_scheduled {true};
     struct gamepad_t { int id = -1; };
     std::vector<gamepad_t> gamepads {16};
+    launch_splash::input_filter_t splash_filter;
     struct bindings_t {
       template<class Predicate> void bind(const bytes_t &, Predicate) {
         throw std::runtime_error("unexpected speaker binding");

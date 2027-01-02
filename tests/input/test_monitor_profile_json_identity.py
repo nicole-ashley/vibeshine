@@ -359,7 +359,7 @@ void migration_regressions() {
  if windows:
   playnite=(root/'src/platform/windows/playnite_sync_policy.cpp').read_text()
   windows_prelude='namespace platf::playnite::sync::policy {\n'+function(playnite,'std::string canonical_playnite_app_uuid(')+'\n}\n'
-  windows_prelude+='namespace confighttp {void enhance_app_with_playnite_cover(json&){} void enhance_app_with_playnite_icon(json&){} }\n'
+  windows_prelude+='namespace confighttp {void enhance_app_with_playnite_cover(json&){} void enhance_app_with_playnite_icon(json&){} void enhance_app_with_playnite_background(json&,const json&){} }\n'
   helper='#define _WIN32\n'+helper+'\n#undef _WIN32\n'
  return base+ADAPTERS+'}\n'+production+migration+windows_prelude+'namespace confighttp {\n'+helper+'}\n'+parser+get_tests+migration_tests+publication+TESTS.replace('int json_main() {',native_tests+'int json_main() {')
 

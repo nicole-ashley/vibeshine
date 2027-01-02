@@ -44,4 +44,10 @@ namespace platf::dxgi {
     }
   };
 
+  /**
+   * @brief The compiled shaders of the launch splash, null when they could not be compiled.
+   */
+  ID3DBlob *launch_splash_vertex_shader();
+  ID3DBlob *launch_splash_pixel_shader();
+
 }  // namespace platf::dxgi

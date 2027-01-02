@@ -74,6 +74,25 @@ function removeCmd(index: number) {
       <ConfigFieldRenderer v-model="config.app_focus_exit_on_first" setting-key="app_focus_exit_on_first" />
     </section>
 
+    <section
+      v-if="platform === 'windows'"
+      class="mb-6 space-y-4"
+      aria-labelledby="launch-splash-heading"
+    >
+      <h3 id="launch-splash-heading" class="text-lg font-semibold">
+        {{ $t('config.launch_splash') }}
+      </h3>
+      <ConfigFieldRenderer v-model="config.launch_splash" setting-key="launch_splash" />
+      <template v-if="config.launch_splash">
+        <ConfigFieldRenderer v-model="config.launch_splash_image" setting-key="launch_splash_image" />
+        <ConfigFieldRenderer
+          v-model="config.launch_splash_image_always"
+          setting-key="launch_splash_image_always"
+        />
+        <ConfigFieldRenderer v-model="config.launch_splash_color" setting-key="launch_splash_color" />
+      </template>
+    </section>
+
     <div id="global_prep_cmd" class="mb-6 flex flex-col">
       <label class="block text-sm font-medium mb-1 text-dark dark:text-light">
         {{ $t('config.global_prep_cmd') }}

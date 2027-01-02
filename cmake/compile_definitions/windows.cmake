@@ -236,6 +236,8 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_sync_policy.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_sync_policy.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_sync.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_backgrounds.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_backgrounds.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/playnite_sync.cpp"
         "${CMAKE_SOURCE_DIR}/src/config_playnite.h"
         "${CMAKE_SOURCE_DIR}/src/config_playnite_parse.cpp"
@@ -250,6 +252,27 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/fullscreen_detector.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/game_activity.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/game_activity.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/half_float.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_policy.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_policy.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_frames.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_frames.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_game_window.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_game_window.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_processes.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_processes.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_windows.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_reveal_windows.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_renderer.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_renderer.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_start.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_start.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_software.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/launch_splash_software.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/user_files.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/user_files.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/input.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_base.cpp"
@@ -346,6 +369,9 @@ list(PREPEND PLATFORM_LIBRARIES
         d3d11
         bcrypt
         D3DCompiler
+        d2d1
+        dwrite
+        windowscodecs
         dwmapi
         dxgi
         iphlpapi

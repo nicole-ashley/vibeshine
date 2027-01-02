@@ -5503,6 +5503,26 @@ Enables WGC pacing smoothing so capture re-anchors to the pacing grid instead of
 
 Lets GPU encoders read each Windows Graphics Capture frame directly from the capture helper's shared texture instead of from a host-side snapshot copy. This removes one full-frame GPU copy and one hand-off between the capture and encoder devices per frame, which shortens and steadies host processing latency. Defaults to `enabled`; set `disabled` to restore the previous copy path. Software encoding and DXGI capture are unaffected; `wgcc` (constant) capture and PyroWave always use the copy path.
 
+### launch_splash
+
+Covers a Windows stream with the application's artwork while the application starts, instead of showing the desktop and launchers. The splash fades away once the application fills the screen with its own picture, when a client presses any button, or after 45 seconds (120 after its newest window opened, while the application is visibly loading). That button press is not passed on to the host. If nothing tells which program was started, such as for a script that was added to Steam by hand, the first new window that fills the screen counts as the application. If the application, its store or Windows seems to wait for an answer, the splash says so.
+
+The splash returns when a full-screen application closes, or the last window it left open, such as its launcher, until the stream ends. It goes away early when the application opens another window, runs on without one for 60 seconds, or a client presses any button. If the stream goes on after the application has ended, it goes away after another 20 seconds.
+
+Defaults to `disabled`. Each application can choose its own image or background, or turn the splash off.
+
+### launch_splash_color
+
+Background color of the launch splash when an application has no artwork and no splash image is set, as six hexadecimal digits. Defaults to `#181a1f`.
+
+### launch_splash_image
+
+Full path of an image that the launch splash shows for applications without artwork.
+
+### launch_splash_image_always
+
+Shows `launch_splash_image` for every application, even those with their own artwork. Defaults to `disabled`.
+
 ### nvenc_temporal_aq
 
 Enables NVIDIA temporal adaptive quantization when the encoder reports hardware support. Disabled by default.

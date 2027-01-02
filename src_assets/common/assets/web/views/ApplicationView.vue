@@ -34,7 +34,13 @@ import {
   saveApp,
   type AppRecord,
 } from '@/services/apps';
-import { searchCovers, updatePlayniteCover, uploadCover } from '@/services/covers';
+import {
+  searchCovers,
+  searchSplashImages,
+  splashPreviewUrl,
+  updatePlayniteCover,
+  uploadCover,
+} from '@/services/covers';
 import {
   gamepadOptionsForPlatform,
   settingsCategories,
@@ -113,6 +119,11 @@ interface EditorForm {
   lutrisService: string;
   lutrisServiceId: string;
   elevated: boolean;
+  launchSplash: string;
+  launchSplashImage: string;
+  launchSplashColor: string;
+  launchSplashAnyWindow: boolean;
+  launchSplashHideName: boolean;
   autoDetach: boolean;
   waitAll: boolean;
   excludeGlobalPrepCmd: boolean;
@@ -346,6 +357,8 @@ const commandWasArray = ref(false);
 const coverFailed = ref(false);
 const selectedCoverPreview = ref('');
 const coverPickerOpen = ref(false);
+const coverPickerForSplash = ref(false);
+const failedSplashPreview = ref('');
 const coverSearching = ref(false);
 const coverBusy = ref(false);
 const coverCandidates = ref<CoverCandidate[]>([]);
@@ -381,6 +394,7 @@ let formHydrationEpoch = 0;
 let gameCloseTimer: number | null = null;
 let selectedSteamArtworkRequest: Promise<void> | undefined;
 const form = reactive<EditorForm>(emptyForm());
+const launchSplashModes = ['auto', 'image', 'plain', 'off'];
 const resolutionInputMode = ref<'factor' | 'percent'>('factor');
 const overrideMetadata = ref<FrameGenMetadata>({});
 const originalRtxHdrLiveOverrides = ref<Record<string, unknown>>({});
@@ -392,6 +406,13 @@ let originalHdrFormKey = '';
 let liveRtxHdrLastSentKey = '';
 let liveRtxHdrQueue: Promise<void> = Promise.resolve();
 const hostDisplayConfig = ref<FrameGenConfig | null>(null);
+const launchSplashColorModel = computed({
+  get: () =>
+    form.launchSplashColor || asString(hostDisplayConfig.value?.launch_splash_color) || '#181a1f',
+  set: (value: string) => {
+    form.launchSplashColor = value;
+  },
+});
 const displayDevices = ref<DisplayDevice[]>([]);
 const displayDevicesLoading = ref(false);
 const displayDevicesLoaded = ref(false);
@@ -1300,6 +1321,11 @@ const editableKeys = new Set([
   'lutris-service-id',
   'elevated',
   'dualsense-haptics',
+  'launch-splash',
+  'launch-splash-image',
+  'launch-splash-color',
+  'launch-splash-any-window',
+  'launch-splash-hide-name',
   'auto-detach',
   'wait-all',
   'exclude-global-prep-cmd',
@@ -1389,6 +1415,11 @@ function emptyForm(): EditorForm {
     lutrisService: '',
     lutrisServiceId: '',
     elevated: false,
+    launchSplash: 'auto',
+    launchSplashImage: '',
+    launchSplashColor: '',
+    launchSplashAnyWindow: false,
+    launchSplashHideName: false,
     autoDetach: true,
     waitAll: true,
     excludeGlobalPrepCmd: false,
@@ -1454,6 +1485,10 @@ useUnsavedChanges(
   ),
 );
 const errorMessages = computed(() => Object.values(errors));
+const splashPreview = computed(() => {
+  const url = form.launchSplash === 'image' ? splashPreviewUrl(form.launchSplashImage) : '';
+  return url === failedSplashPreview.value ? '' : url;
+});
 const sourceCoverUrl = computed(() => (sourceApp.value ? appCoverUrl(sourceApp.value) : ''));
 const editorCoverUrl = computed(() => selectedCoverPreview.value || sourceCoverUrl.value);
 
@@ -1837,6 +1872,11 @@ function hydrate(app: AppRecord): void {
     lutrisService: asString(app['lutris-service']),
     lutrisServiceId: asString(app['lutris-service-id']),
     elevated: asBoolean(app.elevated),
+    launchSplash: asString(app['launch-splash']) || 'auto',
+    launchSplashImage: asString(app['launch-splash-image']),
+    launchSplashColor: asString(app['launch-splash-color']),
+    launchSplashAnyWindow: asBoolean(app['launch-splash-any-window']),
+    launchSplashHideName: asBoolean(app['launch-splash-hide-name']),
     autoDetach: hasExplicitAutoDetach ? asBoolean(app['auto-detach']) : true,
     waitAll: hasExplicitWaitAll ? asBoolean(app['wait-all']) : true,
     excludeGlobalPrepCmd: asBoolean(app['exclude-global-prep-cmd']),
@@ -2028,6 +2068,9 @@ function buildPayload(): AppRecord {
       ? form.cmd.split(/\r?\n/).filter((line) => line.length > 0)
       : form.cmd,
     elevated: form.elevated,
+    'launch-splash': form.launchSplash,
+    'launch-splash-any-window': form.launchSplashAnyWindow,
+    'launch-splash-hide-name': form.launchSplashHideName,
     'auto-detach': form.autoDetach,
     'wait-all': form.waitAll,
     'exclude-global-prep-cmd': form.excludeGlobalPrepCmd,
@@ -2068,6 +2111,8 @@ function buildPayload(): AppRecord {
   setOptionalString(payload, 'display-output', form.displayOutput);
   setOptionalString(payload, 'working-dir', form.workingDir);
   setOptionalString(payload, 'image-path', form.imagePath);
+  setOptionalString(payload, 'launch-splash-image', form.launchSplashImage);
+  setOptionalString(payload, 'launch-splash-color', form.launchSplashColor);
   setOptionalString(payload, 'playnite-icon-path', form.playniteIconPath);
   setOptionalString(payload, 'playnite-id', form.playniteId);
   setOptionalString(payload, 'playnite-managed', form.playniteManaged);
@@ -2481,8 +2526,9 @@ function selectPlayniteGame(game: PlayniteGame): void {
   gameActiveIndex.value = -1;
 }
 
-async function openCoverPicker(): Promise<void> {
+async function openCoverPicker(forSplash = false): Promise<void> {
   if (!form.name.trim() || coverSearching.value) return;
+  coverPickerForSplash.value = forSplash;
   coverSearchQuery.value = form.name;
   coverCandidates.value = [];
   coverError.value = '';
@@ -2495,10 +2541,16 @@ async function runCoverSearch(): Promise<void> {
   coverSearching.value = true;
   coverError.value = '';
   try {
-    coverCandidates.value = await searchCovers(coverSearchQuery.value);
+    coverCandidates.value = await (coverPickerForSplash.value ? searchSplashImages : searchCovers)(
+      coverSearchQuery.value,
+    );
   } catch {
     coverCandidates.value = [];
-    coverError.value = t('ui.application.coverPicker.searchError');
+    coverError.value = t(
+      coverPickerForSplash.value
+        ? 'ui.application.splashPicker.searchError'
+        : 'ui.application.coverPicker.searchError',
+    );
   } finally {
     coverSearching.value = false;
   }
@@ -2510,6 +2562,13 @@ async function chooseCover(cover: CoverCandidate): Promise<void> {
   coverBusy.value = true;
   try {
     const imagePath = await uploadCover(cover);
+    if (coverPickerForSplash.value) {
+      form.launchSplash = 'image';
+      form.launchSplashImage = imagePath;
+      failedSplashPreview.value = '';
+      coverPickerOpen.value = false;
+      return;
+    }
     if (isPlayniteLinked.value) {
       await updatePlayniteCover(form.playniteId, cover);
     }
@@ -2518,10 +2577,13 @@ async function chooseCover(cover: CoverCandidate): Promise<void> {
     coverFailed.value = false;
     coverPickerOpen.value = false;
   } catch {
+    const playniteFailed = isPlayniteLinked.value && !coverPickerForSplash.value;
     coverError.value = t(
-      isPlayniteLinked.value
+      playniteFailed
         ? 'ui.application.coverPicker.playniteUpdateError'
-        : 'ui.application.coverPicker.uploadError',
+        : coverPickerForSplash.value
+          ? 'ui.application.splashPicker.uploadError'
+          : 'ui.application.coverPicker.uploadError',
     );
   } finally {
     coverBusy.value = false;
@@ -3490,7 +3552,7 @@ onBeforeUnmount(() => {
                   icon="search"
                   :label="t('ui.application.coverPicker.action')"
                   :disabled="!form.name.trim()"
-                  @click="openCoverPicker"
+                  @click="openCoverPicker()"
                 />
               </div>
               <span class="vs-field__helper">
@@ -3518,6 +3580,113 @@ onBeforeUnmount(() => {
                   :placeholder="t('ui.application.fields.imagePath.placeholder')"
                 />
               </details>
+            </div>
+
+            <div
+              v-if="isWindowsHost && !isRemoteMonitor"
+              class="vs-field editor-field editor-field--full editor-splash"
+              role="group"
+              aria-labelledby="launch-splash-heading"
+            >
+              <div class="editor-splash__controls">
+                <span id="launch-splash-heading" class="vs-field__label">
+                  {{ t('apps.launch_splash') }}
+                </span>
+                <div class="editor-cover-control">
+                  <select
+                    id="app-launch-splash"
+                    v-model="form.launchSplash"
+                    class="vs-select"
+                    :aria-label="t('apps.launch_splash')"
+                  >
+                    <option v-for="value in launchSplashModes" :key="value" :value="value">
+                      {{ t(`apps.launch_splash_${value}`) }}
+                    </option>
+                  </select>
+                  <input
+                    v-if="form.launchSplash === 'plain'"
+                    id="app-launch-splash-color"
+                    v-model="launchSplashColorModel"
+                    type="color"
+                    :aria-label="t('apps.launch_splash_color')"
+                  />
+                  <AppButton
+                    v-if="form.launchSplash === 'auto' || form.launchSplash === 'image'"
+                    variant="secondary"
+                    icon="search"
+                    :label="t('ui.application.splashPicker.action')"
+                    :disabled="!form.name.trim()"
+                    @click="openCoverPicker(true)"
+                  />
+                </div>
+                <input
+                  v-if="form.launchSplash === 'image'"
+                  id="app-launch-splash-image"
+                  v-model="form.launchSplashImage"
+                  class="vs-input vs-monospace"
+                  type="text"
+                  :aria-label="t('apps.launch_splash_image_path')"
+                  :placeholder="t('apps.launch_splash_image_path_desc')"
+                />
+                <span class="vs-field__helper">{{ t('apps.launch_splash_desc') }}</span>
+                <label
+                  v-if="form.launchSplash !== 'off'"
+                  class="editor-splash__option"
+                  for="app-launch-splash-hide-name"
+                >
+                  <span class="vs-switch">
+                    <input
+                      id="app-launch-splash-hide-name"
+                      v-model="form.launchSplashHideName"
+                      type="checkbox"
+                      aria-describedby="app-launch-splash-hide-name-help"
+                    />
+                    <span class="vs-switch__track" aria-hidden="true" />
+                  </span>
+                  <span class="vs-field__label">{{ t('apps.launch_splash_hide_name') }}</span>
+                </label>
+                <span
+                  v-if="form.launchSplash !== 'off'"
+                  id="app-launch-splash-hide-name-help"
+                  class="vs-field__helper"
+                >
+                  {{ t('apps.launch_splash_hide_name_desc') }}
+                </span>
+              </div>
+              <div
+                v-if="splashPreview || form.launchSplash === 'plain'"
+                class="editor-splash__preview"
+                :style="
+                  form.launchSplash === 'plain' ? { background: launchSplashColorModel } : undefined
+                "
+              >
+                <img
+                  v-if="splashPreview"
+                  :src="splashPreview"
+                  :alt="t('ui.application.splashPicker.previewAlt')"
+                  @error="failedSplashPreview = splashPreview"
+                />
+              </div>
+              <div
+                v-if="form.launchSplash !== 'off'"
+                class="editor-splash__controls editor-splash__window"
+              >
+                <label class="editor-splash__option" for="app-launch-splash-any-window">
+                  <span class="vs-switch">
+                    <input
+                      id="app-launch-splash-any-window"
+                      v-model="form.launchSplashAnyWindow"
+                      type="checkbox"
+                      aria-describedby="app-launch-splash-any-window-help"
+                    />
+                    <span class="vs-switch__track" aria-hidden="true" />
+                  </span>
+                  <span class="vs-field__label">{{ t('apps.launch_splash_any_window') }}</span>
+                </label>
+                <span id="app-launch-splash-any-window-help" class="vs-field__helper">
+                  {{ t('apps.launch_splash_any_window_desc') }}
+                </span>
+              </div>
             </div>
 
             <InlineAlert
@@ -4774,6 +4943,7 @@ onBeforeUnmount(() => {
       :candidates="coverCandidates"
       :error="coverError"
       :playnite-managed="isPlayniteLinked"
+      :wide="coverPickerForSplash"
       @search="runCoverSearch"
       @pick="chooseCover"
     />
@@ -5129,6 +5299,51 @@ onBeforeUnmount(() => {
 }
 
 .editor-artwork img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.editor-splash {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--vs-space-20);
+  padding-block-start: var(--vs-space-20);
+  border-block-start: var(--vs-border-width) solid var(--vs-color-border-subtle);
+}
+
+.editor-splash__controls {
+  display: grid;
+  flex: 1 1 20rem;
+  gap: var(--vs-space-8);
+}
+
+.editor-splash__window {
+  flex-basis: 100%;
+}
+
+.editor-splash__controls .vs-select {
+  max-inline-size: 14rem;
+}
+
+.editor-splash__option {
+  display: flex;
+  align-items: center;
+  gap: var(--vs-space-12);
+  margin-block-start: var(--vs-space-8);
+}
+
+.editor-splash__preview {
+  flex: 0 1 20rem;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: var(--vs-border-width) solid var(--vs-color-border-subtle);
+  border-radius: var(--vs-radius-card);
+}
+
+.editor-splash__preview img {
+  display: block;
   inline-size: 100%;
   block-size: 100%;
   object-fit: cover;

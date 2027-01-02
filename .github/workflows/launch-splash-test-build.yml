@@ -1,0 +1,36 @@
+---
+# Fork-only test installer for the launch splash. Not for upstream.
+#
+# CI packages are versioned "-pr-validation", and their MSI refuses to replace an
+# existing installation. This build has its own prerelease version so that the fork's
+# owner can install it over their own copy. It is unsigned.
+name: Launch splash test build
+permissions: {}
+
+on:
+  pull_request:
+    branches:
+      - canary
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Test installer
+    if: >-
+      ${{ github.repository != 'Nonary/vibeshine' &&
+          github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/ci-windows.yml
+    with:
+      build_only: true
+      use_ccache: true
+      release_commit: ${{ github.event.pull_request.head.sha }}
+      release_version: 2.28.9-splash.22
+      release_artifact_retention_days: 7
+      symbol_product_name: Vibeshine
+      symbol_release_prefix: shine

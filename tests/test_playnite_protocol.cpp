@@ -52,6 +52,7 @@ TEST(PlayniteProtocol_Parse, Games_PopulatesBasicFields) {
       "lastPlayed":"2024-01-02T03:04:05Z",
       "boxArtPath":"C:/box.png",
       "iconPath":"C:/icon.png",
+      "backgroundPath":"C:/background.jpg",
       "description":"desc",
       "tags":["t1","t2"],
       "installed": true
@@ -72,6 +73,7 @@ TEST(PlayniteProtocol_Parse, Games_PopulatesBasicFields) {
   EXPECT_EQ(g.last_played, "2024-01-02T03:04:05Z");
   EXPECT_EQ(g.box_art_path, "C:/box.png");
   EXPECT_EQ(g.icon_path, "C:/icon.png");
+  EXPECT_EQ(g.background_path, "C:/background.jpg");
   ASSERT_EQ(g.tags.size(), 2u);
   EXPECT_TRUE(g.installed);
 }

@@ -471,6 +471,13 @@ namespace config {
     bool elevated;
   };
 
+  struct launch_splash_t {
+    bool enabled {false};
+    std::string image;  // Used for applications without artwork, or for all of them.
+    bool image_always {false};
+    std::string color {"#181a1f"};
+  };
+
   struct sunshine_t {
     std::string locale;
     int min_log_level;
@@ -521,6 +528,7 @@ namespace config {
   bool get_pyrowave_high_priority();
   extern nvhttp_t nvhttp;
   extern input_t input;
+  extern launch_splash_t launch_splash;
   extern frame_limiter_t frame_limiter;
   extern rtss_t rtss;
   extern lossless_scaling_t lossless_scaling;

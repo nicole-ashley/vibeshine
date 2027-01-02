@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 import { AppButton, InlineAlert, LoadingSkeleton } from '@/components/ui';
@@ -13,6 +13,8 @@ const props = defineProps<{
   error: string;
   query: string;
   playniteManaged: boolean;
+  /** Wide images for the launch splash instead of covers. */
+  wide?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -23,6 +25,9 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const texts = computed(() =>
+  props.wide ? 'ui.application.splashPicker' : 'ui.application.coverPicker',
+);
 const dialog = ref<HTMLDialogElement | null>(null);
 const closeButton = ref<InstanceType<typeof AppButton> | null>(null);
 let restoreFocusTo: HTMLElement | null = null;
@@ -83,6 +88,7 @@ onBeforeUnmount(() => hideDialog(false));
     <dialog
       ref="dialog"
       class="vs-dialog cover-picker"
+      :class="{ 'cover-picker--wide': wide }"
       :aria-labelledby="'cover-picker-title'"
       :aria-describedby="'cover-picker-description'"
       :aria-busy="searching || busy ? 'true' : undefined"
@@ -93,10 +99,10 @@ onBeforeUnmount(() => hideDialog(false));
         <header class="cover-picker__header">
           <div>
             <h2 id="cover-picker-title" class="vs-dialog__title">
-              {{ t('ui.application.coverPicker.title') }}
+              {{ t(`${texts}.title`) }}
             </h2>
             <p id="cover-picker-description" class="vs-dialog__description">
-              {{ t('ui.application.coverPicker.description') }}
+              {{ t(`${texts}.description`) }}
             </p>
           </div>
           <AppButton
@@ -112,14 +118,14 @@ onBeforeUnmount(() => hideDialog(false));
 
         <form class="cover-picker__search" @submit.prevent="emit('search')">
           <label class="vs-sr-only" for="cover-picker-search">
-            {{ t('ui.application.coverPicker.searchLabel') }}
+            {{ t(`${texts}.searchLabel`) }}
           </label>
           <input
             id="cover-picker-search"
             class="vs-input"
             type="search"
             :value="query"
-            :placeholder="t('ui.application.coverPicker.searchPlaceholder')"
+            :placeholder="t(`${texts}.searchPlaceholder`)"
             :disabled="busy"
             @input="emit('update:query', ($event.target as HTMLInputElement).value)"
           />
@@ -134,7 +140,7 @@ onBeforeUnmount(() => hideDialog(false));
         </form>
 
         <InlineAlert
-          v-if="playniteManaged"
+          v-if="playniteManaged && !wide"
           tone="warning"
           :title="t('ui.application.coverPicker.playniteTitle')"
         >
@@ -152,29 +158,33 @@ onBeforeUnmount(() => hideDialog(false));
 
         <div v-if="searching" class="cover-picker__grid" aria-hidden="true">
           <div v-for="index in 8" :key="index" class="cover-picker__skeleton">
-            <LoadingSkeleton variant="block" height="13rem" />
+            <LoadingSkeleton variant="block" :height="wide ? '7rem' : '13rem'" />
             <LoadingSkeleton width="70%" />
           </div>
         </div>
         <div v-else-if="candidates.length" class="cover-picker__grid">
           <button
-            v-for="cover in candidates"
+            v-for="(cover, index) in candidates"
             :key="cover.key"
             class="cover-picker__option"
             type="button"
             :disabled="busy"
-            :aria-label="t('ui.application.coverPicker.select', { name: cover.name })"
+            :aria-label="t(`${texts}.select`, { name: cover.name, number: index + 1 })"
             @click="emit('pick', cover)"
           >
             <span class="cover-picker__artwork">
-              <img :src="cover.url" :alt="t('ui.application.cover.alt', { name: cover.name })" />
+              <img
+                :src="cover.url"
+                loading="lazy"
+                :alt="wide ? '' : t('ui.application.cover.alt', { name: cover.name })"
+              />
               <span v-if="busy" class="cover-picker__busy" aria-hidden="true" />
             </span>
             <span class="cover-picker__name" :title="cover.name">{{ cover.name }}</span>
           </button>
         </div>
         <p v-else-if="!error" class="cover-picker__empty">
-          {{ t('ui.application.coverPicker.empty') }}
+          {{ t(`${texts}.empty`) }}
         </p>
       </section>
     </dialog>
@@ -263,6 +273,10 @@ onBeforeUnmount(() => hideDialog(false));
   background: var(--vs-color-bg-subtle);
 }
 
+.cover-picker--wide .cover-picker__artwork {
+  aspect-ratio: 16 / 9;
+}
+
 .cover-picker__artwork img {
   inline-size: 100%;
   block-size: 100%;
@@ -289,9 +303,19 @@ onBeforeUnmount(() => hideDialog(false));
   text-align: center;
 }
 
+.cover-picker--wide .cover-picker__grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 @media (max-width: 47.999rem) {
   .cover-picker__grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 47.999rem) {
+  .cover-picker--wide .cover-picker__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

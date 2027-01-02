@@ -65,6 +65,11 @@ export interface AppForm {
   excludeGlobalPrepCmd: boolean;
   configOverrides: Record<string, unknown>;
   elevated: boolean;
+  launchSplash: string;
+  launchSplashImage: string;
+  launchSplashColor: string;
+  launchSplashAnyWindow: boolean;
+  launchSplashHideName: boolean;
   autoDetach: boolean;
   waitAll: boolean;
   frameGenLimiterFix: boolean;
@@ -118,6 +123,11 @@ export interface ServerApp {
   'exclude-global-prep-cmd'?: boolean;
   'config-overrides'?: Record<string, unknown>;
   elevated?: boolean;
+  'launch-splash'?: string;
+  'launch-splash-image'?: string;
+  'launch-splash-color'?: string;
+  'launch-splash-any-window'?: boolean;
+  'launch-splash-hide-name'?: boolean;
   'auto-detach'?: boolean;
   'wait-all'?: boolean;
   'frame-gen-limiter-fix'?: boolean;

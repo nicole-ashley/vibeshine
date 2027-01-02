@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <format>
+#include <functional>
 #include <iomanip>
 #include <sstream>
 #include <utility>
@@ -367,6 +370,32 @@ namespace platf::playnite::sync::policy {
       app.erase("playnite-icon-path");
     } else {
       app["playnite-icon-path"] = resolved_icon_path;
+    }
+  }
+
+  bool is_game_id(const std::string_view text) {
+    constexpr std::string_view pattern = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+    return std::ranges::equal(text, pattern, [](const unsigned char c, const char expected) {
+      return expected == '-' ? c == '-' : std::isxdigit(c) != 0;
+    });
+  }
+
+  std::filesystem::path background_cache_path(std::string_view game_id, std::string_view background, const std::filesystem::path &covers_root) {
+    if (!is_game_id(game_id) || !background.starts_with("https://")) {
+      return {};
+    }
+    // Another address gets another file, so a changed background is downloaded again.
+    return covers_root / std::format("playnite_background_{}_{:016x}", game_id, static_cast<std::uint64_t>(std::hash<std::string_view> {}(background)));
+  }
+
+  void apply_background_path(nlohmann::json &app, const std::optional<std::string> &background_path) {
+    if (!background_path) {
+      return;
+    }
+    if (background_path->empty()) {
+      app.erase("playnite-background-path");
+    } else {
+      app["playnite-background-path"] = *background_path;
     }
   }
 

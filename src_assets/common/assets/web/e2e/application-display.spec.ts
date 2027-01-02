@@ -281,3 +281,109 @@ test('classic inherited display selection stays inherited on save', async ({ pag
   expect(saves[0]).not.toHaveProperty('virtual-display-mode');
   expect(saves[0]).not.toHaveProperty('display-output');
 });
+
+for (const ui of ['classic', 'v2'] as const) {
+  test(`${ui} launch splash choices survive save and reopen`, async ({ page }) => {
+    const { saves } = await setup(
+      page,
+      {
+        'launch-splash': 'plain',
+        'virtual-screen': true,
+        'virtual-display-mode': 'per_client',
+      },
+      { launch_splash_color: '#204060' },
+    );
+    await open(page, ui);
+    // Starts from the host's color, without storing it until it is changed.
+    const color =
+      ui === 'v2' ? page.locator('#app-launch-splash-color') : page.getByLabel('Background color');
+    await expect(color).toHaveValue('#204060');
+    await page
+      .getByText('Show the application as soon as any window opens', { exact: true })
+      .first()
+      .scrollIntoViewIfNeeded();
+    await color.fill('#aabbcc');
+    await page
+      .getByLabel('Show the application as soon as any window opens')
+      .check({ force: true });
+    const hideName = page.getByLabel("Hide the application's name");
+    await hideName.check({ force: true });
+    await save(page, ui);
+    await expect.poll(() => saves.length).toBe(1);
+    expect(saves[0]).toMatchObject({
+      'launch-splash': 'plain',
+      'launch-splash-color': '#aabbcc',
+      'launch-splash-any-window': true,
+      'launch-splash-hide-name': true,
+    });
+    await open(page, ui);
+    await expect(color).toHaveValue('#aabbcc');
+    await expect(hideName).toBeChecked();
+  });
+}
+
+test('v2 remote monitors have no launch splash', async ({ page }) => {
+  await setup(page, { 'remote-monitor-profile': true });
+  await page.goto(`/v2/library/${uuid}`);
+  await expect(page.locator('#app-name')).toBeVisible();
+  await expect(page.locator('#app-launch-splash')).toHaveCount(0);
+});
+
+test('v2 launch splash image comes from the game database', async ({ page }) => {
+  const { saves } = await setup(page, { 'virtual-screen': true });
+  const uploads: Record<string, unknown>[] = [];
+  await page.route('**/api/covers/upload', async (route) => {
+    const body = route.request().postDataJSON();
+    uploads.push(body);
+    await route.fulfill({
+      json: { status: true, path: `C:/Vibeshine/config/covers/${body.key}.png` },
+    });
+  });
+  await page.route('https://raw.githubusercontent.com/LizardByte/GameDB/**', (route) =>
+    route.fulfill({
+      json: route.request().url().includes('/buckets/')
+        ? { 7: { name } }
+        : {
+            id: 7,
+            name,
+            cover: { url: '//images.igdb.com/igdb/image/upload/t_thumb/co1.jpg' },
+            artworks: [{ url: '//images.igdb.com/igdb/image/upload/t_thumb/ar1.jpg' }],
+            screenshots: [
+              { url: '//images.igdb.com/igdb/image/upload/t_thumb/sc1.jpg' },
+              { url: '//images.igdb.com/igdb/image/upload/t_thumb/ar1.jpg' },
+            ],
+          },
+    }),
+  );
+  await page.route('https://images.igdb.com/**', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>',
+    }),
+  );
+  await open(page, 'v2');
+  await page.getByRole('button', { name: 'Find image' }).click();
+  const options = page.getByRole('button', { name: `Use ${name} image` });
+  await expect(options).toHaveCount(2);
+  await options.first().click();
+  await expect(page.locator('#app-launch-splash')).toHaveValue('image');
+  await expect(page.getByAltText('The chosen launch splash image')).toBeVisible();
+  await page.getByLabel("Hide the application's name").check({ force: true });
+  expect(uploads).toEqual([
+    {
+      key: 'igdb_7_ar1',
+      url: 'https://images.igdb.com/igdb/image/upload/t_1080p_2x/ar1.jpg',
+    },
+  ]);
+  await save(page, 'v2');
+  await expect.poll(() => saves.length).toBe(1);
+  expect(saves[0]).toMatchObject({
+    'launch-splash': 'image',
+    'launch-splash-image': 'C:/Vibeshine/config/covers/igdb_7_ar1.png',
+    'launch-splash-hide-name': true,
+  });
+  // The cover stays as it was.
+  expect(saves[0]).not.toHaveProperty('image-path');
+  await open(page, 'v2');
+  await expect(page.getByAltText('The chosen launch splash image')).toBeVisible();
+});

@@ -395,6 +395,15 @@ namespace platf::dxgi::wgc_policy {
   }
 
   /**
+   * Whether the encoder can skip a frame because its output already shows it.
+   * A launch splash over the frame moves by itself, and the output still holds
+   * the splash's last picture when it has just ended.
+   */
+  constexpr bool skips_direct_frame(const direct_frame_e frame, const bool splash_shown, const bool splash_ended) noexcept {
+    return frame != direct_frame_e::convert && !splash_shown && !splash_ended;
+  }
+
+  /**
    * Whether GPU encoders may read the helper's shared texture directly. The
    * copy path stays for sources that need a stable image of their own: constant
    * frame rate capture re-sends its cached image on a timeout, which the

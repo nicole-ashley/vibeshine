@@ -7,6 +7,7 @@
 #include "src/remote_monitor_profile_policy.h"
 
 #include "src/logging.h"
+#include "src/platform/windows/playnite_backgrounds.h"
 #include "src/platform/windows/playnite_integration.h"
 #include "src/uuid.h"
 
@@ -60,6 +61,7 @@ namespace platf::playnite::sync {
   }
 
   void apply_game_metadata_to_app(const Game &game, nlohmann::json &app, const std::filesystem::path &covers_root) {
+    policy::apply_background_path(app, background_file(game.id, game.background_path, covers_root));
     try {
       if (!game.box_art_path.empty()) {
         const auto destination = covers_root / ("playnite_" + game.id + ".png");

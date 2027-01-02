@@ -53,6 +53,7 @@
 #include "crypto.h"
 #include "deferred_action.h"
 #include "file_clock.h"
+#include "launch_splash_scene.h"
 #if defined(_WIN32) || defined(__linux__)
   #include "display_helper_integration.h"
   #include "remote_display_topology.h"
@@ -68,6 +69,9 @@
   #include "platform/windows/display.h"
   #include "platform/windows/frame_limiter.h"
   #include "platform/windows/ipc/misc_utils.h"
+  #include "platform/windows/launch_reveal.h"
+  #include "platform/windows/launch_splash_renderer.h"
+  #include "platform/windows/launch_splash_start.h"
   #include "platform/windows/lossless_scaling_paths.h"
   #include "platform/windows/misc.h"
   #include "platform/windows/playnite_integration.h"
@@ -927,6 +931,12 @@ namespace proc {
       return selection;
     }
 #endif
+
+    // The catalog ID of a non-Steam shortcut, or zero for any other application.
+    std::uint32_t steam_shortcut_id(const ctx_t &app) {
+      const auto id = launch_splash::parse_steam_id(app.steam_id);
+      return platf::steam::is_shortcut(id) ? id : 0;
+    }
   }  // namespace
 
 #ifdef _WIN32
@@ -2137,6 +2147,8 @@ namespace proc {
     });
 
 #ifdef _WIN32
+    // The stream's own size is usually that of the display too.
+    auto launch_target = platf::launch_splash_start::show(_app, util::from_view(_env["SUNSHINE_CLIENT_WIDTH"].to_string()), util::from_view(_env["SUNSHINE_CLIENT_HEIGHT"].to_string()));
     std::unordered_set<DWORD> lossless_baseline_pids;
     bool lossless_monitor_started = false;
     std::string lossless_install_dir_hint;
@@ -2224,6 +2236,9 @@ namespace proc {
 
     // Playnite-backed apps: invoke via Playnite and treat as placebo (lifetime managed via Playnite status)
 #ifdef _WIN32
+    if (launch_target.launch != 0) {
+      platf::launch_reveal::begin(std::move(launch_target));
+    }
     if (!_app.playnite_id.empty() && _app.cmd.empty()) {
       // Auto-update Playnite plugin if an update is available
       try {
@@ -2405,10 +2420,19 @@ namespace proc {
       // the game can be owned independently of that launcher process.
       const auto provider_id = !_app.steam_id.empty() ? _app.steam_id : _app.lutris_id;
       const auto provider_name = !_app.steam_id.empty() ? "Steam" : "Lutris";
-      const auto provider_directory = !_app.steam_install_dir.empty() ? _app.steam_install_dir : _app.lutris_directory;
+      std::filesystem::path provider_directory = !_app.steam_install_dir.empty() ? _app.steam_install_dir : _app.lutris_directory;
+      platf::steam::lifecycle::association_options tracking_options;
+      if (provider_directory.empty() && steam_shortcut_id(_app) != 0) {
+        try {
+          provider_directory = platf::steam::shortcut_program(steam_shortcut_id(_app)).parent_path();
+          tracking_options.compare_as_text = true;
+        } catch (const std::exception &e) {
+          BOOST_LOG(warning) << "Could not look up Steam shortcut " << _app.steam_id << ": " << e.what();
+        }
+      }
       if (!provider_id.empty() && !provider_directory.empty()) {
         _steam_tracker.clear();
-        _steam_tracking_active = _steam_tracker.begin(provider_directory);
+        _steam_tracking_active = _steam_tracker.begin(provider_directory, tracking_options);
         _steam_tracking_associated = false;
         _steam_tracking_deadline = std::chrono::steady_clock::now() + 15s;
         _steam_last_tracking_poll = {};
@@ -2418,7 +2442,7 @@ namespace proc {
         } else {
           BOOST_LOG(debug) << provider_name << " app " << provider_id
                            << " process baseline captured for install directory ["
-                           << provider_directory << "]";
+                           << provider_directory.generic_string() << "]";
         }
       }
       BOOST_LOG(info) << "Executing: ["sv << _app.cmd << "] in ["sv << working_dir << ']';
@@ -2462,6 +2486,11 @@ namespace proc {
     }
 
     _app_launch_time = std::chrono::steady_clock::now();
+#ifdef _WIN32
+    if (has_trackable_running_app()) {
+      platf::launch_reveal::set_launched_program(_process ? static_cast<DWORD>(_process.id()) : 0, _process_group ? (HANDLE) _process_group.native_handle() : nullptr);
+    }
+#endif
 
     fg.disable();
 
@@ -2596,9 +2625,15 @@ namespace proc {
           placebo = false;
         } else if (_steam_tracking_associated && tracking.reason.find("unavailable") == std::string::npos) {
           // A complete snapshot with no retained PID means the tracked game
-          // tree has exited. Let the normal cleanup path run below.
+          // tree has exited. Keep polling briefly: a game's own launcher can
+          // exit just before the game starts.
           _steam_tracking_associated = false;
-          _steam_tracking_active = false;
+          if (steam_shortcut_id(_app) != 0 && now - _app_launch_time < 15s) {
+            // The program of a shortcut can hand the game over to one that
+            // already runs, such as a store. Its exit then says nothing.
+            _steam_tracker.forget_association();
+          }
+          _steam_tracking_deadline = std::max(_steam_tracking_deadline, now + 3s);
         }
       }
 
@@ -2612,12 +2647,18 @@ namespace proc {
         return _app_id;
       }
 
-      BOOST_LOG(warning) << "Steam app " << _app.steam_id
-                         << " process tree remained untrackable after the 15 second launch window;"
-                            " retaining detached streaming behavior.";
       _steam_tracking_active = false;
-      placebo = true;
-      return _app_id;
+      if (!_steam_tracker.has_associated()) {
+        BOOST_LOG(warning) << "Steam app " << _app.steam_id
+                           << " process tree remained untrackable after the 15 second launch window;"
+                              " retaining detached streaming behavior.";
+        placebo = true;
+#ifdef _WIN32
+        platf::launch_reveal::forget_launched_program();
+#endif
+        return _app_id;
+      }
+      // The tracked game has exited. Let the normal cleanup path run below.
     }
 
     if (placebo) {
@@ -2634,6 +2675,9 @@ namespace proc {
       BOOST_LOG(info) << "Adjust this behavior in the Applications tab or apps.json if this is not what you want."sv;
       BOOST_LOG(info) << "Playnite launch path complete; treating app as placebo (status-driven).";
       placebo = true;
+#ifdef _WIN32
+      platf::launch_reveal::forget_launched_program();
+#endif
       return _app_id;
     }
 
@@ -2753,6 +2797,10 @@ namespace proc {
 
     // Stop launch-time focus work before tearing down the application.
     _app_focus.reset();
+#ifdef _WIN32
+    platf::launch_reveal::end();
+    launch_splash::release();
+#endif
 
     // Mark termination before process teardown so a concurrent final audio
     // owner restores directly instead of retaining state for the ended app.
@@ -2843,6 +2891,10 @@ namespace proc {
     terminate_process_group(_process, _process_group, remaining_timeout);
     _process = bp::child();
     _process_group = bp::group();
+#ifdef _WIN32
+    // The closing splash has been drawn by now.
+    platf::launch_splash_renderer::free_canvases();
+#endif
 
 #if defined(_WIN32) || defined(__linux__)
     _steam_big_picture.finish([&](auto action) {
@@ -4084,6 +4136,13 @@ namespace proc {
         if (playnite_id) {
           ctx.playnite_id = parse_env_val(this_env, *playnite_id);
         }
+        ctx.playnite_background_path = app_node.get<std::string>("playnite-background-path"s, "");
+        ctx.playnite_icon_path = app_node.get<std::string>("playnite-icon-path"s, "");
+        ctx.launch_splash = app_node.get<std::string>("launch-splash"s, "auto");
+        ctx.launch_splash_image = parse_env_val(this_env, app_node.get<std::string>("launch-splash-image"s, ""));
+        ctx.launch_splash_color = app_node.get<std::string>("launch-splash-color"s, "");
+        ctx.launch_splash_any_window = app_node.get<bool>("launch-splash-any-window"s, false);
+        ctx.launch_splash_hide_name = app_node.get<bool>("launch-splash-hide-name"s, false);
         // Optional Playnite fullscreen launcher flag
         try {
           auto pfs = app_node.get_optional<bool>("playnite-fullscreen"s);

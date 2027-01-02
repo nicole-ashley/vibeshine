@@ -1,9 +1,26 @@
 // Simple WIC-based image conversion helper for Windows
 #pragma once
 
+#include "src/launch_splash_art.h"
+
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace platf::img {
+  struct CoInitGuard {
+    CoInitGuard();
+    ~CoInitGuard();
+    CoInitGuard(const CoInitGuard &) = delete;
+    CoInitGuard &operator=(const CoInitGuard &) = delete;
+
+    bool inited = false;
+  };
+
+  // Decode an image file, shrunk so that neither side is longer than maximum_side.
+  // Returns an empty image on failure.
+  launch_splash::art::image_t load_image(std::vector<std::uint8_t> file, unsigned int maximum_side);
+
   // Convert source image to PNG at dst path. Preserves pixel dimensions and sets 96 DPI.
   // Returns true on success.
   bool convert_to_png_96dpi(const std::wstring &src_path, const std::wstring &dst_path);

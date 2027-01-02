@@ -320,6 +320,17 @@ namespace video {
       return {};
     }
 
+    /**
+     * @brief Whether a launch splash has to be redrawn even without a new capture.
+     */
+    virtual bool splash_animating() const {
+      return false;
+    }
+
+    virtual int redraw_splash() {
+      return 0;
+    }
+
     virtual void request_idr_frame() = 0;
 
     virtual void request_normal_frame() = 0;
